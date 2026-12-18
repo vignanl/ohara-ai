@@ -56,17 +56,23 @@ def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
 
 def build_ingestion_pipeline(
     config: OharaConfig,
-    source,
+    source=None,
     with_enrichment: bool = True,
+    embedder=None,
+    store=None,
+    doc_index=None,
 ):
-    """Build a fully-wired IngestionPipeline for the given DocumentSource."""
+    """
+    Build a fully-wired IngestionPipeline for the given DocumentSource.
+    Pass embedder/store/doc_index to share instances with a running query pipeline.
+    """
     from ohara.converters.base import ConverterRegistry
     from ohara.pipeline.ingest import IngestionPipeline
     from ohara.pipeline.enrich import default_enrichment_pipeline
     from ohara.store.sqlite_index import SQLiteDocIndex
 
-    embedder = build_embedder(config)
-    store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
+    embedder = embedder or build_embedder(config)
+    store = store or ChromaVectorStore(persist_dir=config.chroma_persist_dir)
     prose_chunker = RecursiveTextChunker(
         chunk_size=config.chunk_size, chunk_overlap=config.chunk_overlap
     )
@@ -75,7 +81,7 @@ def build_ingestion_pipeline(
         tier1_threshold=config.tier1_token_threshold,
         tier2_threshold=config.tier2_token_threshold,
     )
-    doc_index = SQLiteDocIndex(db_path=config.sqlite_path)
+    doc_index = doc_index or SQLiteDocIndex(db_path=config.sqlite_path)
     enrichment = default_enrichment_pipeline() if with_enrichment else None
 
     return IngestionPipeline(

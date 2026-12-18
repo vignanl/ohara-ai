@@ -15,3 +15,11 @@ class VectorStore(ABC):
 
     @abstractmethod
     def delete(self, doc_id: str) -> None: ...
+
+    @abstractmethod
+    def list_doc_ids(self) -> set[str]:
+        """Every document id that has at least one chunk in the store."""
+
+    @abstractmethod
+    def update_doc_metadata(self, doc_id: str, patch: dict) -> None:
+        """Merge `patch` into the metadata of every chunk of `doc_id` (e.g. after a file move)."""

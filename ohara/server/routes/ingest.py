@@ -1,24 +1,17 @@
+import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-router = APIRouter()
+from ohara.config import SUPPORTED_EXTENSIONS
 
-_SUPPORTED_EXTENSIONS = [
-    ".txt", ".md",
-    ".pdf",
-    ".docx",
-    ".xlsx", ".csv",
-    ".pptx",
-    ".epub",
-    ".html", ".htm",
-]
+router = APIRouter()
 
 
 class IngestRequest(BaseModel):
     path: str
-    extensions: list[str] = _SUPPORTED_EXTENSIONS
+    extensions: list[str] = SUPPORTED_EXTENSIONS
     force_reindex: bool = False
 
 
@@ -31,11 +24,14 @@ class IngestResponse(BaseModel):
 
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest_documents(request: IngestRequest):
-    from ohara.server.app import get_config, get_query_pipeline
+    """
+    One-off ingest of a folder. Adds new documents only; it never deletes.
+    For folders you want kept in sync (edits, moves, deletes), use OHARA_DOCS_DIRS.
+    """
+    from ohara import build_ingestion_pipeline
+    from ohara.server.app import get_config, get_doc_index, get_query_pipeline
     from ohara.sources.local import LocalFileSystemSource
-    from ohara.converters import build_default_registry
-    from ohara.chunker.recursive import RecursiveTextChunker
-    from ohara.pipeline.ingest import IngestionPipeline
+    from ohara.sync import write_lock
 
     if not Path(request.path).is_dir():
         raise HTTPException(
@@ -43,22 +39,21 @@ async def ingest_documents(request: IngestRequest):
             detail=f"Path does not exist or is not a directory: {request.path}",
         )
 
-    try:
-        config = get_config()
-        query_pipeline = get_query_pipeline()
+    query_pipeline = get_query_pipeline()
+    pipeline = build_ingestion_pipeline(
+        get_config(),
+        source=LocalFileSystemSource(root_path=request.path, extensions=request.extensions),
+        embedder=query_pipeline.retrieval.embedder,
+        store=query_pipeline.retrieval.store,
+        doc_index=get_doc_index(),
+    )
 
-        source = LocalFileSystemSource(root_path=request.path, extensions=request.extensions)
-        ingest_pipeline = IngestionPipeline(
-            source=source,
-            converter_registry=build_default_registry(),
-            chunker=RecursiveTextChunker(
-                chunk_size=config.chunk_size,
-                chunk_overlap=config.chunk_overlap,
-            ),
-            embedder=query_pipeline.retrieval.embedder,
-            store=query_pipeline.retrieval.store,
-        )
-        stats = ingest_pipeline.run(force_reindex=request.force_reindex)
+    def _run():
+        with write_lock:
+            return pipeline.run(force_reindex=request.force_reindex)
+
+    try:
+        stats = await asyncio.to_thread(_run)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

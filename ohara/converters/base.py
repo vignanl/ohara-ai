@@ -26,22 +26,5 @@ class ConverterRegistry:
     @classmethod
     def default(cls) -> "ConverterRegistry":
         """Return a registry pre-loaded with all built-in converters."""
-        from ohara.converters.pdf import PDFConverter
-        from ohara.converters.docx import DOCXConverter
-        from ohara.converters.xlsx import XLSXConverter
-        from ohara.converters.csv import CSVConverter
-        from ohara.converters.txt import TxtConverter as TXTConverter
-        from ohara.converters.html import HTMLConverter
-        from ohara.converters.pptx import PPTXConverter
-        from ohara.converters.epub import EPUBConverter
-
-        registry = cls()
-        registry.register("application/pdf", PDFConverter())
-        registry.register("application/vnd.openxmlformats-officedocument.wordprocessingml.document", DOCXConverter())
-        registry.register("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", XLSXConverter())
-        registry.register("text/csv", CSVConverter())
-        registry.register("text/plain", TXTConverter())
-        registry.register("text/html", HTMLConverter())
-        registry.register("application/vnd.openxmlformats-officedocument.presentationml.presentation", PPTXConverter())
-        registry.register("application/epub+zip", EPUBConverter())
-        return registry
+        from ohara.converters import build_default_registry
+        return build_default_registry()

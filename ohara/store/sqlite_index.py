@@ -20,6 +20,8 @@ class DocRecord:
     category: str | None = None       # enrichment: payslip/invoice/contract/…
     doc_date: str | None = None       # enrichment: first date found in doc
     key_phrases: str | None = None    # enrichment: CSV of top key phrases
+    size_bytes: int | None = None     # file size at index time (folder sync change detection)
+    modified_at: datetime | None = None  # file mtime at index time
 
 
 class SQLiteDocIndex:
@@ -41,7 +43,9 @@ class SQLiteDocIndex:
             indexed_at        TEXT NOT NULL,
             category          TEXT,
             doc_date          TEXT,
-            key_phrases       TEXT
+            key_phrases       TEXT,
+            size_bytes        INTEGER,
+            modified_at       TEXT
         )
     """
 
@@ -50,6 +54,8 @@ class SQLiteDocIndex:
         ("category",    "TEXT"),
         ("doc_date",    "TEXT"),
         ("key_phrases", "TEXT"),
+        ("size_bytes",  "INTEGER"),
+        ("modified_at", "TEXT"),
     ]
 
     def __init__(self, db_path: str = "./data/ohara.db") -> None:
@@ -82,8 +88,8 @@ class SQLiteDocIndex:
                 INSERT OR REPLACE INTO documents
                     (id, path, source, mime_type, has_tables, tier,
                      page_count, prose_token_count, indexed_at,
-                     category, doc_date, key_phrases)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     category, doc_date, key_phrases, size_bytes, modified_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -98,6 +104,8 @@ class SQLiteDocIndex:
                     record.category,
                     record.doc_date,
                     record.key_phrases,
+                    record.size_bytes,
+                    record.modified_at.isoformat() if record.modified_at else None,
                 ),
             )
 
@@ -120,6 +128,21 @@ class SQLiteDocIndex:
     def delete(self, doc_id: str) -> None:
         with self._conn() as conn:
             conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+
+    def list_all(self) -> list[DocRecord]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM documents").fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    def update_location(
+        self, doc_id: str, path: str, size_bytes: int, modified_at: datetime
+    ) -> None:
+        """Record a move/rename/touch of an already-indexed file (content unchanged)."""
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE documents SET path = ?, size_bytes = ?, modified_at = ? WHERE id = ?",
+                (path, size_bytes, modified_at.isoformat(), doc_id),
+            )
 
     def list_with_tables(self) -> list[DocRecord]:
         with self._conn() as conn:
@@ -150,6 +173,10 @@ class SQLiteDocIndex:
             category=row["category"],
             doc_date=row["doc_date"],
             key_phrases=row["key_phrases"],
+            size_bytes=row["size_bytes"],
+            modified_at=(
+                datetime.fromisoformat(row["modified_at"]) if row["modified_at"] else None
+            ),
         )
 
     def list_by_category(self, category: str) -> list[DocRecord]:

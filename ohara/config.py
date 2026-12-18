@@ -1,10 +1,19 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 import os
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# File types Ohara can convert (see ohara/converters)
+SUPPORTED_EXTENSIONS = [
+    ".txt", ".md", ".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".epub", ".html", ".htm",
+]
+
+
+def _split_dirs(value: str) -> list[str]:
+    return [d.strip() for d in value.split(",") if d.strip()]
 
 
 @dataclass
@@ -35,6 +44,10 @@ class OharaConfig:
     server_host: str = "0.0.0.0"
     server_port: int = 8042
 
+    # Folder sync: folders Ohara keeps indexed, and seconds between passes (0 = startup only)
+    docs_dirs: list[str] = field(default_factory=list)
+    sync_interval_seconds: int = 300
+
     @classmethod
     def from_env(cls) -> "OharaConfig":
         return cls(
@@ -55,4 +68,6 @@ class OharaConfig:
             top_k_rerank=int(os.getenv("OHARA_TOP_K_RERANK", "5")),
             server_host=os.getenv("OHARA_SERVER_HOST", "0.0.0.0"),
             server_port=int(os.getenv("OHARA_SERVER_PORT", "8042")),
+            docs_dirs=_split_dirs(os.getenv("OHARA_DOCS_DIRS", "")),
+            sync_interval_seconds=int(os.getenv("OHARA_SYNC_INTERVAL", "300")),
         )

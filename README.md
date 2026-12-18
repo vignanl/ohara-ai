@@ -4,7 +4,7 @@
 
 _Formerly named Mimamsa._
 
-Ohara is a local-first document intelligence system built on a Retrieval-Augmented Generation (RAG) pipeline. Upload your PDFs, spreadsheets, contracts, or any supported document, then ask questions in plain English — it retrieves the relevant context and generates a grounded answer. Everything runs on your machine; no data leaves unless you configure a cloud LLM.
+Ohara is a local-first document intelligence system built on a Retrieval-Augmented Generation (RAG) pipeline. Point it at the folders where your PDFs, spreadsheets and other documents already live; Ohara keeps them indexed as files are added, edited, moved or deleted. Then ask questions in plain English — it retrieves the relevant context and generates a grounded answer. Everything runs on your machine; no data leaves unless you configure a cloud LLM.
 
 ---
 
@@ -12,8 +12,8 @@ Ohara is a local-first document intelligence system built on a Retrieval-Augment
 
 ```
                          ┌──────────────┐
-                         │   Web UI /   │
                          │   REST API   │
+                         │              │
                          └──────┬───────┘
                                 │
                     ┌───────────▼────────────┐
@@ -36,9 +36,23 @@ Ohara is a local-first document intelligence system built on a Retrieval-Augment
                     │  (document sidecar) │
                     └─────────────────────┘
 
+Sync:    Folders (OHARA_DOCS_DIRS) → new / edited / moved / deleted files
 Ingest:  File → Converter → EnrichmentPipeline → TieredChunker → Embedder → ChromaDB + SQLite
 Query:   Query → Router 1 (retrieval) → Router 2 (synthesis) → LLM (prose or code-gen)
 ```
+
+### Folder sync
+
+Set `OHARA_DOCS_DIRS` to one or more folders. Ohara scans them at startup and then every `OHARA_SYNC_INTERVAL` seconds:
+
+| Change on disk | What Ohara does |
+|---|---|
+| New file | Ingests it |
+| Edited file | Ingests the new content and removes the old version |
+| Moved or renamed file | Same sha256, so only the stored path changes (no re-embedding) |
+| Deleted file | Removes its chunks from ChromaDB, then its record from SQLite |
+
+Unchanged files are recognised by size and mtime, so they are not re-read. A configured folder that is missing (for example an unmounted drive) is skipped and its documents are kept. Hidden files and Office lock files (`~$…`) are ignored.
 
 ### Ingest pipeline
 
@@ -105,12 +119,15 @@ cp .env.example .env
 # 4. Start Ollama (if not already running)
 ollama serve &
 
-# 5. Start the server
-uvicorn ohara.server.app:app --host 0.0.0.0 --port 8042 --reload
-# → http://localhost:8042
+# 5. Tell Ohara where your documents live (comma-separated)
+echo 'OHARA_DOCS_DIRS=~/Documents/Papers' >> .env
+
+# 6. Start the server
+uvicorn ohara.server.app:app --host 0.0.0.0 --port 8042
+# → API docs at http://localhost:8042/docs
 ```
 
-Open `http://localhost:8042` in your browser, upload a document, and start asking questions.
+The first sync pass starts in the background; check progress with `curl http://localhost:8042/api/sync`.
 
 ---
 
@@ -151,6 +168,10 @@ OHARA_SQLITE_PATH=./data/ohara.db
 # Server
 OHARA_SERVER_HOST=0.0.0.0
 OHARA_SERVER_PORT=8042
+
+# Folder sync: comma-separated folders to keep indexed; seconds between passes (0 = startup only)
+OHARA_DOCS_DIRS=~/Documents/Papers
+OHARA_SYNC_INTERVAL=300
 ```
 
 ### Using Anthropic Claude
@@ -175,11 +196,24 @@ OHARA_OPENAI_API_KEY=sk-...
 
 ## REST API
 
-### Ingest a document
+### Folder sync
+
+```bash
+# Status: configured folders and the last pass (added / updated / moved / removed)
+curl http://localhost:8042/api/sync
+
+# Run a pass now (add ?rehash=true to re-read every file instead of trusting size/mtime)
+curl -X POST http://localhost:8042/api/sync
+```
+
+### One-off ingest of a folder
+
+Adds new documents only and never deletes. Use `OHARA_DOCS_DIRS` for folders you want kept in sync.
 
 ```bash
 curl -X POST http://localhost:8042/api/ingest \
-  -F "file=@your_document.pdf"
+  -H "Content-Type: application/json" \
+  -d '{"path": "/path/to/folder"}'
 ```
 
 ### Ask a question
@@ -270,7 +304,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch (187 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch (191 tests).
 
 ---
 
@@ -330,8 +364,9 @@ ohara/
 │   ├── router/           # RetrievalRouter + QueryRouter (synthesis classifier)
 │   ├── server/           # FastAPI app + routes
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
-│   └── store/            # ChromaVectorStore + SQLiteDocIndex
-├── tests/                # Unit tests (187 tests, no external dependencies)
+│   ├── store/            # ChromaVectorStore + SQLiteDocIndex
+│   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
+├── tests/                # Unit tests (191 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py

@@ -48,3 +48,16 @@ class ChromaVectorStore(VectorStore):
 
     def delete(self, doc_id: str) -> None:
         self.collection.delete(where={"doc_id": {"$eq": doc_id}})
+
+    def list_doc_ids(self) -> set[str]:
+        result = self.collection.get(include=["metadatas"])
+        return {m["doc_id"] for m in result["metadatas"] if m and "doc_id" in m}
+
+    def update_doc_metadata(self, doc_id: str, patch: dict) -> None:
+        result = self.collection.get(where={"doc_id": {"$eq": doc_id}}, include=["metadatas"])
+        if not result["ids"]:
+            return
+        self.collection.update(
+            ids=result["ids"],
+            metadatas=[{**m, **patch} for m in result["metadatas"]],
+        )
