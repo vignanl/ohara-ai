@@ -75,7 +75,7 @@ def _machine() -> dict:
 
 
 def _token_counter():
-    """Count tokens with the reranker's tokenizer: the 512-token limit that matters is the reranker's."""
+    """A fixed ruler for every run: bge-reranker-base tokens, whatever reranker is configured."""
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained("BAAI/bge-reranker-base")
     tok.model_max_length = 10**9   # we only count; silence the >512 warning
@@ -245,7 +245,8 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
             if not k.endswith("api_key") and k not in ("chroma_persist_dir", "sqlite_path",
                                                       "docs_dirs", "server_host", "server_port")
         },
-        "reranker": "BAAI/bge-reranker-base",
+        "reranker": {"model": config.reranker_model,
+                     "max_length": getattr(getattr(qp.retrieval.reranker, "model", None), "max_length", None)},
         "ingest": {
             "docs": stats.indexed, "chunks": n_chunks, "seconds": round(ingest_s, 1),
             "errors": [{"path": Path(p).name, "error": e} for p, e in stats.errors],

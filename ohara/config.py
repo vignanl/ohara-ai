@@ -40,6 +40,8 @@ class OharaConfig:
     tier2_token_threshold: int = 8000   # prose tokens < this → T2 (page-level chunks)
 
     reranker_device: str = "cpu"        # cpu | mps | cuda | auto
+    reranker_model: str = "BAAI/bge-reranker-base"   # HF cross-encoder id, or "none"
+    reranker_max_length: int = 0        # tokens per (query, chunk) pair; 0 = model default
 
     top_k_retrieve: int = 20
     top_k_rerank: int = 10
@@ -69,6 +71,8 @@ class OharaConfig:
             tier1_token_threshold=int(os.getenv("OHARA_TIER1_TOKENS", "2000")),
             tier2_token_threshold=int(os.getenv("OHARA_TIER2_TOKENS", "8000")),
             reranker_device=os.getenv("OHARA_RERANKER_DEVICE", "cpu"),
+            reranker_model=os.getenv("OHARA_RERANKER_MODEL", "BAAI/bge-reranker-base"),
+            reranker_max_length=int(os.getenv("OHARA_RERANKER_MAX_LENGTH", "0")),
             top_k_retrieve=int(os.getenv("OHARA_TOP_K_RETRIEVE", "20")),
             top_k_rerank=int(os.getenv("OHARA_TOP_K_RERANK", "5")),
             server_host=os.getenv("OHARA_SERVER_HOST", "0.0.0.0"),

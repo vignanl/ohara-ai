@@ -35,11 +35,21 @@ def build_llm(config: OharaConfig):
     raise ValueError(f"Unknown LLM provider: {config.llm_provider}")
 
 
+def build_reranker(config: OharaConfig):
+    if config.reranker_model.lower() in ("none", ""):
+        from ohara.reranker.passthrough import PassthroughReranker
+        return PassthroughReranker()
+    device = None if config.reranker_device == "auto" else config.reranker_device
+    return CrossEncoderReranker(
+        model=config.reranker_model, device=device,
+        max_length=config.reranker_max_length or None,
+    )
+
+
 def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
     embedder = build_embedder(config)
     store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
-    device = None if config.reranker_device == "auto" else config.reranker_device
-    reranker = CrossEncoderReranker(device=device)
+    reranker = build_reranker(config)
     retrieval = RetrievalPipeline(
         embedder=embedder,
         store=store,
