@@ -3,17 +3,17 @@ Debug retrieval for a specific query — shows query type, strategy, and every c
 Usage: python examples/debug_retrieval.py "your question here"
 """
 import sys
-from mimamsa.config import MimamsaConfig
-from mimamsa import build_query_pipeline
-from mimamsa.pipeline.router import classify
-from mimamsa.pipeline.query import STRATEGIES
+from ohara.config import OharaConfig
+from ohara import build_query_pipeline
+from ohara.pipeline.router import classify
+from ohara.pipeline.query import STRATEGIES
 
 if len(sys.argv) < 2:
     print("Usage: python examples/debug_retrieval.py \"your question here\"")
     sys.exit(1)
 
 query = sys.argv[1]
-config = MimamsaConfig.from_env()
+config = OharaConfig.from_env()
 pipeline = build_query_pipeline(config)
 
 query_type = classify(query)

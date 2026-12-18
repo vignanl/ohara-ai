@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from mimamsa.codegen.extractor import extract_tables, needs_computation
-from mimamsa.codegen.generator import extract_code
-from mimamsa.codegen.sandbox import run_in_sandbox
-from mimamsa.models import Chunk, RankedChunk, TableData
+from ohara.codegen.extractor import extract_tables, needs_computation
+from ohara.codegen.generator import extract_code
+from ohara.codegen.sandbox import run_in_sandbox
+from ohara.models import Chunk, RankedChunk, TableData
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -27,7 +27,7 @@ def _ranked(chunk_id: str, text: str, metadata: dict | None = None) -> RankedChu
 
 def _fence(sheet, headers, rows, schema=None) -> str:
     payload = {"sheet": sheet, "headers": headers, "rows": rows, "schema": schema or {}}
-    return f"```mimamsa-table\n{json.dumps(payload)}\n```"
+    return f"```ohara-table\n{json.dumps(payload)}\n```"
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +65,7 @@ class TestExtractTables:
         assert tables == []
 
     def test_skips_malformed_json_fence(self):
-        bad = "```mimamsa-table\nnot valid json\n```"
+        bad = "```ohara-table\nnot valid json\n```"
         ranked = _ranked("c1", bad)
         tables = extract_tables([ranked])
         assert tables == []

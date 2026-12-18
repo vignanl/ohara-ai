@@ -1,10 +1,9 @@
 import pytest
 import tempfile
 import os
-from mimamsa.sources.local import LocalFileSystemSource
-from mimamsa.loaders.registry import LoaderRegistry
-from mimamsa.chunker.recursive import RecursiveTextChunker
-from mimamsa.models import RawDocument, DocumentMeta
+from ohara.sources.local import LocalFileSystemSource
+from ohara.converters.base import ConverterRegistry
+from ohara.models import RawDocument, DocumentMeta
 
 
 def test_local_source_finds_files(tmp_path):
@@ -29,19 +28,19 @@ def test_local_source_doc_id_stable(tmp_path):
     assert docs1[0].id == docs2[0].id
 
 
-def test_text_loader():
-    registry = LoaderRegistry.default()
-    loader = registry.get("text/plain")
+def test_text_converter():
+    registry = ConverterRegistry.default()
+    converter = registry.get("text/plain")
     from datetime import datetime
     meta = DocumentMeta(
         id="x", source="local", path="/test.txt",
         mime_type="text/plain", modified_at=datetime.now(), size_bytes=5
     )
     raw = RawDocument(meta=meta, content=b"Hello world")
-    assert loader.load(raw) == "Hello world"
+    assert "Hello world" in converter.convert(raw).full_content
 
 
 def test_unknown_mime_raises():
-    registry = LoaderRegistry.default()
-    with pytest.raises(ValueError, match="No loader registered"):
+    registry = ConverterRegistry.default()
+    with pytest.raises(ValueError, match="No converter registered"):
         registry.get("application/x-unknown")

@@ -3,32 +3,19 @@ Example: ingest a local folder and print stats.
 Usage: python examples/ingest_local.py /path/to/your/docs
 """
 import sys
-from mimamsa.config import MimamsaConfig
-from mimamsa import build_embedder
-from mimamsa.sources.local import LocalFileSystemSource
-from mimamsa.loaders.registry import LoaderRegistry
-from mimamsa.chunker.recursive import RecursiveTextChunker
-from mimamsa.store.chroma import ChromaVectorStore
-from mimamsa.pipeline.ingest import IngestionPipeline
+from ohara import build_ingestion_pipeline
+from ohara.config import OharaConfig
+from ohara.sources.local import LocalFileSystemSource
 
 if len(sys.argv) < 2:
     print("Usage: python examples/ingest_local.py <folder_path>")
     sys.exit(1)
 
 folder = sys.argv[1]
-config = MimamsaConfig.from_env()
+config = OharaConfig.from_env()
 
-source = LocalFileSystemSource(folder, extensions=[".txt", ".md", ".pdf"])
-embedder = build_embedder(config)
-store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
-
-pipeline = IngestionPipeline(
-    source=source,
-    loader_registry=LoaderRegistry.default(),
-    chunker=RecursiveTextChunker(config.chunk_size, config.chunk_overlap),
-    embedder=embedder,
-    store=store,
-)
+source = LocalFileSystemSource(folder, extensions=[".txt", ".md", ".pdf", ".docx", ".xlsx", ".csv"])
+pipeline = build_ingestion_pipeline(config, source)
 
 print(f"Ingesting {folder}…")
 stats = pipeline.run()

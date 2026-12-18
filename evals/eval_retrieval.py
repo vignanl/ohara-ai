@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Phase 0 retrieval evaluation for ragcore (Mimamsa).
+Phase 0 retrieval evaluation for Ohara.
 
 Corpus:  EManual — Samsung Galaxy S10 (451 sections) +
                    Samsung Smart TV Remote (261 sections)
@@ -22,7 +22,7 @@ Usage:
     python evals/eval_retrieval.py --analyze-gt
 
 Data:
-    eval_data/ must exist one directory above the mimamsa/ project root.
+    eval_data/ must exist one directory above the ohara/ project root.
     Download script: evals/download_eval_data.sh
 """
 
@@ -38,7 +38,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Optional
 
-ROOT        = Path(__file__).parent.parent          # mimamsa/
+ROOT        = Path(__file__).parent.parent          # ohara/
 DATA_DIR    = ROOT.parent / "eval_data"             # Personal Assistant/eval_data/
 RESULTS_LOG = Path(__file__).parent / "results.jsonl"
 sys.path.insert(0, str(ROOT))
@@ -105,10 +105,10 @@ def build_chunks(
     chunk_overlap: int,
 ) -> list[dict]:
     """
-    Chunk every section using ragcore's exact chunker.
+    Chunk every section using Ohara's exact chunker.
     Returns list of {id, doc_id, text}.
     """
-    from mimamsa.chunker.recursive import RecursiveTextChunker
+    from ohara.chunker.recursive import RecursiveTextChunker
     chunker = RecursiveTextChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     out = []
     for sec_id, text in corpus.items():
@@ -137,8 +137,8 @@ def find_gt_chunks(answer: str, section_chunks: list[dict]) -> list[str]:
 
 # ── Passthrough reranker (Run 1: HNSW only) ───────────────────────────────────
 
-from mimamsa.reranker.base import Reranker
-from mimamsa.models import RankedChunk, RetrievedChunk
+from ohara.reranker.base import Reranker
+from ohara.models import RankedChunk, RetrievedChunk
 
 
 class PassthroughReranker(Reranker):
@@ -291,9 +291,9 @@ def main():
     s10_qa     = load_qa(DATA_DIR / "s10_qa.csv")
     tv_qa      = load_qa(DATA_DIR / "smart_tv_qa.csv")
 
-    # ── Chunk with ragcore's exact parameters ─────────────────────────────────
-    from mimamsa.config import MimamsaConfig
-    config = MimamsaConfig.from_env()
+    # ── Chunk with Ohara's exact parameters ─────────────────────────────────
+    from ohara.config import OharaConfig
+    config = OharaConfig.from_env()
 
     print(f"Chunking (chunk_size={config.chunk_size}, overlap={config.chunk_overlap})...")
     s10_chunks = build_chunks(s10_corpus, "s10__", config.chunk_size, config.chunk_overlap)
@@ -304,11 +304,11 @@ def main():
         return
 
     # ── Index into isolated ChromaDB collection ───────────────────────────────
-    from mimamsa.embedder.ollama import OllamaEmbedder
-    from mimamsa.store.chroma import ChromaVectorStore
-    from mimamsa.reranker.cross_encoder import CrossEncoderReranker
-    from mimamsa.pipeline.retrieve import RetrievalPipeline
-    from mimamsa.models import Chunk
+    from ohara.embedder.ollama import OllamaEmbedder
+    from ohara.store.chroma import ChromaVectorStore
+    from ohara.reranker.cross_encoder import CrossEncoderReranker
+    from ohara.pipeline.retrieve import RetrievalPipeline
+    from ohara.models import Chunk
 
     all_chunks = s10_chunks + tv_chunks
 
@@ -417,14 +417,14 @@ Sample failure questions: {r1['failures'][:5]}
         print(f"    Excluded: no_section={nr['excluded_no_section']}  boundary={nr['excluded_boundary']}")
 
     # ── Persist results ───────────────────────────────────────────────────────
-    from mimamsa.config import MimamsaConfig
-    cfg = MimamsaConfig.from_env()
+    from ohara.config import OharaConfig
+    cfg = OharaConfig.from_env()
     for run_label, r_s10, r_tv, r_combined, reranker_name in [
         ("no-reranker",      r1_s10, r1_tv, r1, "none (passthrough)"),
         ("bge-reranker-base", r2_s10, r2_tv, r2, "BAAI/bge-reranker-base"),
     ]:
         save_result({
-            "system":          "mimamsa",
+            "system":          "ohara",
             "run_label":       run_label,
             "embedding_model": cfg.embedder_model,
             "reranker":        reranker_name,

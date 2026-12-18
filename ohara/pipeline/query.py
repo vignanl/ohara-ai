@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from ohara.codegen.extractor import extract_tables
+from ohara.codegen.generator import TableCodeGenerator
+from ohara.codegen.sandbox import run_in_sandbox
+from ohara.llm.base import LLM
+from ohara.memory.base import ConversationMemory
+from ohara.models import Message, QueryResult, RankedChunk
+from ohara.pipeline.retrieve import RetrievalPipeline
+from ohara.pipeline.router import QueryType, classify
+from ohara.prompt.builder import PromptBuilder
+from ohara.router.query_router import SynthesisType, classify_synthesis
+
+# Retrieval strategy per query type (Router 1: how much to retrieve).
+STRATEGIES: dict[QueryType, dict] = {
+    "lookup":  {"top_k_retrieve": 20,  "top_k_rerank": 5,   "vector_threshold": 0.45},
+    "summary": {"top_k_retrieve": 100, "top_k_rerank": 100,  "vector_threshold": 0.35},
+}
+
+
+def _table_answer(
+    question: str,
+    table_chunks: list[RankedChunk],
+    code_gen: TableCodeGenerator,
+    sandbox_timeout: int,
+) -> str | None:
+    """
+    Run LLM-generated pandas code against table chunks.
+    Returns the answer on success, None on any failure (caller falls back to prose).
+    """
+    tables = extract_tables(table_chunks)
+    if not tables:
+        return None
+    code = code_gen.generate(question, tables)
+    result = run_in_sandbox(code, tables, timeout=sandbox_timeout)
+    if result.success and result.output:
+        sources = ", ".join(
+            t.source_path.split("/")[-1] for t in tables if t.source_path
+        )
+        prefix = f"[Computed from: {sources}]\n\n" if sources else ""
+        return prefix + result.output
+    return None
+
+
+class QueryPipeline:
+    def __init__(
+        self,
+        retrieval: RetrievalPipeline,
+        memory: ConversationMemory,
+        prompt_builder: PromptBuilder,
+        llm: LLM,
+        code_gen: Optional[TableCodeGenerator] = None,
+        sandbox_timeout: int = 10,
+    ):
+        self.retrieval = retrieval
+        self.memory = memory
+        self.prompt_builder = prompt_builder
+        self.llm = llm
+        self.code_gen = code_gen
+        self.sandbox_timeout = sandbox_timeout
+
+    def query(self, question: str, conversation_id: str = "default") -> QueryResult:
+        start = time.monotonic()
+
+        # Router 1: retrieval strategy
+        query_type = classify(question)
+
+        if query_type == "conversational":
+            relevant_chunks: list[RankedChunk] = []
+        else:
+            strategy = STRATEGIES[query_type]
+            ranked = self.retrieval.retrieve(
+                question,
+                top_k=strategy["top_k_rerank"],
+                top_k_retrieve=strategy["top_k_retrieve"],
+            )
+            relevant_chunks = [
+                c for c in ranked if c.vector_score >= strategy["vector_threshold"]
+            ]
+            if query_type == "summary":
+                relevant_chunks.sort(
+                    key=lambda c: c.chunk.metadata.get("chunk_index", 0)
+                )
+
+        # Router 2: synthesis strategy
+        synthesis_type: SynthesisType = classify_synthesis(question)
+
+        answer: str | None = None
+
+        # Aggregative path: code-gen against table chunks
+        if (
+            synthesis_type == "aggregative"
+            and self.code_gen is not None
+            and relevant_chunks
+        ):
+            table_chunks = [
+                c for c in relevant_chunks
+                if c.chunk.metadata.get("chunk_type") == "table"
+                or c.chunk.metadata.get("has_tables")
+            ]
+            if table_chunks:
+                answer = _table_answer(
+                    question, table_chunks, self.code_gen, self.sandbox_timeout
+                )
+
+        # Prose path (descriptive / extractive / fallback from aggregative)
+        if answer is None:
+            history = self.memory.get(conversation_id)
+            system_prompt = self.prompt_builder.build_system_prompt()
+
+            if query_type == "conversational":
+                # Conversational turns get the generic prompt regardless of synthesis type
+                user_prompt = self.prompt_builder.build_user_prompt(
+                    question, relevant_chunks, history
+                )
+            elif synthesis_type == "descriptive":
+                user_prompt = self.prompt_builder.build_descriptive_prompt(
+                    question, relevant_chunks, history
+                )
+            elif synthesis_type == "extractive":
+                user_prompt = self.prompt_builder.build_extractive_prompt(
+                    question, relevant_chunks, history
+                )
+            else:
+                user_prompt = self.prompt_builder.build_user_prompt(
+                    question, relevant_chunks, history
+                )
+
+            answer = self.llm.generate(system_prompt, user_prompt)
+
+        self.memory.add(conversation_id, Message(role="user", content=question))
+        self.memory.add(conversation_id, Message(role="assistant", content=answer))
+
+        return QueryResult(
+            answer=answer,
+            sources=relevant_chunks,
+            conversation_id=conversation_id,
+            elapsed_ms=int((time.monotonic() - start) * 1000),
+        )

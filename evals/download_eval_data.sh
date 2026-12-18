@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download EManual dataset files for Phase 0 retrieval eval.
-# Creates eval_data/ one level above the mimamsa/ project root.
+# Creates eval_data/ one level above the ohara/ project root.
 set -e
 
 BASE="$(cd "$(dirname "$0")/../.." && pwd)/eval_data"

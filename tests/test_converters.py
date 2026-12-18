@@ -5,7 +5,7 @@ Each test creates a minimal in-memory document, runs the converter,
 and asserts structural invariants:
   - HybridDocument.pages is non-empty
   - has_tables matches whether the document actually contains tables
-  - mimamsa-table fences are present and valid JSON when expected
+  - ohara-table fences are present and valid JSON when expected
   - prose content is preserved
   - fences are never split (each fence opens and closes in the same page)
 """
@@ -19,9 +19,9 @@ from datetime import datetime
 
 import pytest
 
-from mimamsa.converters._utils import FENCE_OPEN, FENCE_CLOSE, strip_fences, has_fences
-from mimamsa.converters.schema import infer_schema
-from mimamsa.models import DocumentMeta, RawDocument, HybridDocument
+from ohara.converters._utils import FENCE_OPEN, FENCE_CLOSE, strip_fences, has_fences
+from ohara.converters.schema import infer_schema
+from ohara.models import DocumentMeta, RawDocument, HybridDocument
 
 
 # ─── helpers ────────────────────────────────────────────────────────────────
@@ -42,19 +42,19 @@ def _make_raw(content: bytes, path: str = "test.txt", mime: str = "text/plain") 
 
 
 def _extract_fence_jsons(text: str) -> list[dict]:
-    pattern = re.compile(r"```mimamsa-table\n(.*?)\n```", re.DOTALL)
+    pattern = re.compile(r"```ohara-table\n(.*?)\n```", re.DOTALL)
     results = []
     for m in pattern.finditer(text):
         results.append(json.loads(m.group(1)))
     return results
 
 
-_OPEN_RE = re.compile(r"```mimamsa-table")
+_OPEN_RE = re.compile(r"```ohara-table")
 
 
 def _assert_fence_integrity(doc: HybridDocument) -> None:
     """
-    Every ```mimamsa-table open must correspond to exactly one complete,
+    Every ```ohara-table open must correspond to exactly one complete,
     parseable fence on the same page. Detects split fences and invalid JSON.
     """
     for page in doc.pages:
@@ -106,7 +106,7 @@ def test_schema_categorical():
 # ─── TxtConverter ───────────────────────────────────────────────────────────
 
 def test_txt_plain_prose():
-    from mimamsa.converters.txt import TxtConverter
+    from ohara.converters.txt import TxtConverter
     content = b"Hello world.\n\nThis is a test document."
     raw = _make_raw(content)
     doc = TxtConverter().convert(raw)
@@ -118,7 +118,7 @@ def test_txt_plain_prose():
 
 
 def test_txt_pipe_table_converted_to_fence():
-    from mimamsa.converters.txt import TxtConverter
+    from ohara.converters.txt import TxtConverter
     content = (
         b"Budget report\n\n"
         b"| Category | Amount | Month |\n"
@@ -142,7 +142,7 @@ def test_txt_pipe_table_converted_to_fence():
 
 
 def test_txt_small_table_stays_markdown():
-    from mimamsa.converters.txt import TxtConverter
+    from ohara.converters.txt import TxtConverter
     # 2 rows, 2 cols → below small-table threshold (< 5 rows AND < 4 cols)
     content = (
         b"| Name | Value |\n"
@@ -153,13 +153,13 @@ def test_txt_small_table_stays_markdown():
     raw = _make_raw(content)
     doc = TxtConverter().convert(raw)
     assert not doc.has_tables
-    assert "```mimamsa-table" not in doc.full_content
+    assert "```ohara-table" not in doc.full_content
 
 
 # ─── CSVConverter ───────────────────────────────────────────────────────────
 
 def test_csv_basic():
-    from mimamsa.converters.csv import CSVConverter
+    from ohara.converters.csv import CSVConverter
     rows = [
         ["Date", "Category", "Amount"],
         ["2024-03-01", "Groceries", "1200"],
@@ -186,7 +186,7 @@ def test_csv_basic():
 
 
 def test_csv_empty():
-    from mimamsa.converters.csv import CSVConverter
+    from ohara.converters.csv import CSVConverter
     raw = _make_raw(b"", path="empty.csv", mime="text/csv")
     doc = CSVConverter().convert(raw)
     assert not doc.has_tables
@@ -196,7 +196,7 @@ def test_csv_empty():
 # ─── HTMLConverter ──────────────────────────────────────────────────────────
 
 def test_html_prose_only():
-    from mimamsa.converters.html import HTMLConverter
+    from ohara.converters.html import HTMLConverter
     content = b"<html><body><p>Hello from HTML.</p></body></html>"
     raw = _make_raw(content, path="page.html", mime="text/html")
     doc = HTMLConverter().convert(raw)
@@ -208,7 +208,7 @@ def test_html_prose_only():
 
 
 def test_html_with_table():
-    from mimamsa.converters.html import HTMLConverter
+    from ohara.converters.html import HTMLConverter
     content = b"""
     <html><body>
     <p>Monthly expenses</p>
@@ -236,7 +236,7 @@ def test_html_with_table():
 
 def test_pdf_text_only(tmp_path):
     import fitz
-    from mimamsa.converters.pdf import PDFConverter
+    from ohara.converters.pdf import PDFConverter
 
     pdf_path = tmp_path / "test.pdf"
     doc_pdf = fitz.open()
@@ -255,7 +255,7 @@ def test_pdf_text_only(tmp_path):
 
 def test_pdf_page_count(tmp_path):
     import fitz
-    from mimamsa.converters.pdf import PDFConverter
+    from ohara.converters.pdf import PDFConverter
 
     pdf_path = tmp_path / "multipage.pdf"
     doc_pdf = fitz.open()
@@ -278,7 +278,7 @@ def test_pdf_page_count(tmp_path):
 
 def test_docx_prose(tmp_path):
     from docx import Document
-    from mimamsa.converters.docx import DOCXConverter
+    from ohara.converters.docx import DOCXConverter
 
     docx_path = tmp_path / "test.docx"
     d = Document()
@@ -302,7 +302,7 @@ def test_docx_prose(tmp_path):
 
 def test_docx_with_table(tmp_path):
     from docx import Document
-    from mimamsa.converters.docx import DOCXConverter
+    from ohara.converters.docx import DOCXConverter
 
     docx_path = tmp_path / "with_table.docx"
     d = Document()
@@ -341,7 +341,7 @@ def test_docx_with_table(tmp_path):
 
 def test_xlsx_single_sheet(tmp_path):
     import openpyxl
-    from mimamsa.converters.xlsx import XLSXConverter
+    from ohara.converters.xlsx import XLSXConverter
 
     xlsx_path = tmp_path / "budget.xlsx"
     wb = openpyxl.Workbook()
@@ -369,7 +369,7 @@ def test_xlsx_single_sheet(tmp_path):
 
 def test_xlsx_multi_sheet(tmp_path):
     import openpyxl
-    from mimamsa.converters.xlsx import XLSXConverter
+    from ohara.converters.xlsx import XLSXConverter
 
     xlsx_path = tmp_path / "multi.xlsx"
     wb = openpyxl.Workbook()
@@ -397,7 +397,7 @@ def test_xlsx_multi_sheet(tmp_path):
 # ─── HybridDocument properties ───────────────────────────────────────────────
 
 def test_hybrid_document_prose_token_count():
-    from mimamsa.converters.csv import CSVConverter
+    from ohara.converters.csv import CSVConverter
     rows_data = [["A", "B", "C"]] + [[str(i), str(i * 2), str(i * 3)] for i in range(10)]
     buf = io.StringIO()
     csv.writer(buf).writerows(rows_data)
@@ -412,7 +412,7 @@ def test_hybrid_document_prose_token_count():
 
 
 def test_hybrid_document_full_content_joins_pages():
-    from mimamsa.converters.pdf import PDFConverter
+    from ohara.converters.pdf import PDFConverter
     import fitz, tempfile, os
 
     with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
@@ -438,11 +438,11 @@ def test_hybrid_document_full_content_joins_pages():
 
 def test_fence_aware_chunking_does_not_split_fences():
     """Regression: fence blocks must never be split across chunks."""
-    from mimamsa.converters._utils import build_table_fence
-    from mimamsa.converters.schema import infer_schema
-    from mimamsa.chunker.recursive import RecursiveTextChunker
-    from mimamsa.chunker.tiered import TieredChunker
-    from mimamsa.models import HybridPage, HybridDocument, DocumentMeta
+    from ohara.converters._utils import build_table_fence
+    from ohara.converters.schema import infer_schema
+    from ohara.chunker.recursive import RecursiveTextChunker
+    from ohara.chunker.tiered import TieredChunker
+    from ohara.models import HybridPage, HybridDocument, DocumentMeta
     from datetime import datetime
 
     headers = ["Category", "Amount", "Month", "Notes"]
@@ -466,13 +466,13 @@ def test_fence_aware_chunking_does_not_split_fences():
 
     # Each chunk must have balanced fence open/close counts
     for chunk in chunks:
-        opens = chunk.text.count("```mimamsa-table")
+        opens = chunk.text.count("```ohara-table")
         closes = chunk.text.count("\n```")
         assert opens == closes, f"Chunk {chunk.id} has unbalanced fences"
 
     # Exactly the chunks flagged has_tables=True must contain a fence
     for chunk in chunks:
         if chunk.metadata.get("has_tables"):
-            assert "```mimamsa-table" in chunk.text
+            assert "```ohara-table" in chunk.text
         else:
-            assert "```mimamsa-table" not in chunk.text
+            assert "```ohara-table" not in chunk.text

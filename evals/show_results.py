@@ -5,7 +5,7 @@ Show all saved retrieval eval results as a comparison table.
 Usage:
     python evals/show_results.py              # all results
     python evals/show_results.py --last 5     # most recent 5 runs
-    python evals/show_results.py --system mimamsa
+    python evals/show_results.py --system ohara
 """
 
 import argparse
@@ -13,6 +13,9 @@ import json
 from pathlib import Path
 
 RESULTS_LOG = Path(__file__).parent / "results.jsonl"
+
+# Runs logged before the rename recorded system "mimamsa"; treat them as "ohara" when filtering.
+_SYSTEM_ALIASES = {"mimamsa": "ohara"}
 
 
 def load_results(system_filter: str | None = None) -> list[dict]:
@@ -25,7 +28,8 @@ def load_results(system_filter: str | None = None) -> list[dict]:
             if not line:
                 continue
             r = json.loads(line)
-            if system_filter and r.get("system") != system_filter:
+            system = _SYSTEM_ALIASES.get(r.get("system", ""), r.get("system", ""))
+            if system_filter and system != system_filter:
                 continue
             rows.append(r)
     return rows
@@ -87,7 +91,7 @@ def print_table(rows: list[dict]) -> None:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--last",   type=int,  default=None, help="Show only the N most recent runs")
-    parser.add_argument("--system", type=str,  default=None, help="Filter by system name (mimamsa / khoj)")
+    parser.add_argument("--system", type=str,  default=None, help="Filter by system name (ohara / khoj)")
     args = parser.parse_args()
 
     rows = load_results(system_filter=args.system)

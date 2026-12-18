@@ -1,5 +1,5 @@
 import pytest
-from mimamsa.chunker.recursive import RecursiveTextChunker
+from ohara.chunker.recursive import RecursiveTextChunker
 
 
 def test_basic_chunking():

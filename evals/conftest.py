@@ -32,28 +32,28 @@ def _ollama_available(base_url: str) -> bool:
 
 @pytest.fixture(scope="session")
 def eval_pipeline(tmp_path_factory):
-    base_url = os.getenv("MIMAMSA_OLLAMA_BASE_URL", "http://localhost:11434")
+    base_url = os.getenv("OHARA_OLLAMA_BASE_URL", "http://localhost:11434")
     if not _ollama_available(base_url):
         pytest.skip("Ollama not reachable — skipping integration evals")
 
     chroma_dir = str(tmp_path_factory.mktemp("eval_chroma"))
 
-    from mimamsa.config import MimamsaConfig
-    from mimamsa.embedder.ollama import OllamaEmbedder
-    from mimamsa.llm.ollama import OllamaLLM
-    from mimamsa.store.chroma import ChromaVectorStore
-    from mimamsa.reranker.cross_encoder import CrossEncoderReranker
-    from mimamsa.memory.in_memory import InMemoryConversationMemory
-    from mimamsa.prompt.builder import PromptBuilder
-    from mimamsa.pipeline.retrieve import RetrievalPipeline
-    from mimamsa.pipeline.query import QueryPipeline
-    from mimamsa.pipeline.ingest import IngestionPipeline
-    from mimamsa.sources.local import LocalFileSystemSource
-    from mimamsa.converters.base import ConverterRegistry
-    from mimamsa.chunker.recursive import RecursiveTextChunker
-    from mimamsa.chunker.tiered import TieredChunker
+    from ohara.config import OharaConfig
+    from ohara.embedder.ollama import OllamaEmbedder
+    from ohara.llm.ollama import OllamaLLM
+    from ohara.store.chroma import ChromaVectorStore
+    from ohara.reranker.cross_encoder import CrossEncoderReranker
+    from ohara.memory.in_memory import InMemoryConversationMemory
+    from ohara.prompt.builder import PromptBuilder
+    from ohara.pipeline.retrieve import RetrievalPipeline
+    from ohara.pipeline.query import QueryPipeline
+    from ohara.pipeline.ingest import IngestionPipeline
+    from ohara.sources.local import LocalFileSystemSource
+    from ohara.converters.base import ConverterRegistry
+    from ohara.chunker.recursive import RecursiveTextChunker
+    from ohara.chunker.tiered import TieredChunker
 
-    config = MimamsaConfig.from_env()
+    config = OharaConfig.from_env()
     embedder = OllamaEmbedder(model=config.embedder_model, base_url=base_url)
     store = ChromaVectorStore(persist_dir=chroma_dir, collection_name="eval_test")
     reranker = CrossEncoderReranker()

@@ -1,4 +1,4 @@
-# Mimamsa Roadmap
+# Ohara Roadmap
 
 Incremental plan for improving retrieval quality, expanding capabilities, and hardening the system for real use.
 
@@ -6,7 +6,7 @@ Incremental plan for improving retrieval quality, expanding capabilities, and ha
 
 | System | R@5 | MRR | S10 R@5 | TV R@5 |
 |---|---|---|---|---|
-| Mimamsa + bge-reranker-base | 0.67 | 0.56 | 0.82 | 0.48 |
+| Ohara + bge-reranker-base | 0.67 | 0.56 | 0.82 | 0.48 |
 | Khoj vector-only | 0.67 | 0.57 | 0.78 | 0.55 |
 
 ---
@@ -56,7 +56,7 @@ Candidates to benchmark (all run locally via Ollama or sentence-transformers):
 - `bge-large-en-v1.5` — MTEB top-performer for English retrieval
 - `mxbai-embed-large-v1` — strong on asymmetric retrieval (short question → long passage)
 
-**Process:** run `eval_retrieval.py` with each; pick the one with the highest TV+S10 R@5. Update `MIMAMSA_EMBEDDER_MODEL` default if a clear winner emerges.
+**Process:** run `eval_retrieval.py` with each; pick the one with the highest TV+S10 R@5. Update `OHARA_EMBEDDER_MODEL` default if a clear winner emerges.
 
 ### 2.2 Adaptive Chunk Sizing
 
@@ -109,12 +109,12 @@ Allow queries to scope retrieval to a specific file or date range:
 
 ### 4.1 Persistent Conversation History (SQLite)
 
-Current conversation memory is in-process (lost on server restart). Wire up the existing `MIMAMSA_SQLITE_PATH` config to persist conversations to disk. Schema: `conversations(id, created_at)` + `messages(id, conversation_id, role, content, timestamp)`.
+Current conversation memory is in-process (lost on server restart). Wire up the existing `OHARA_SQLITE_PATH` config to persist conversations to disk. Schema: `conversations(id, created_at)` + `messages(id, conversation_id, role, content, timestamp)`.
 
 ### 4.2 Docker Compose Setup
 
 Single `docker-compose.yml` that starts:
-- Mimamsa server (built from `Dockerfile`)
+- Ohara server (built from `Dockerfile`)
 - Ollama sidecar (pre-loaded with `nomic-embed-text` + `llama3.2:3b`)
 
 Zero-dependency local setup: `docker compose up` and it works.

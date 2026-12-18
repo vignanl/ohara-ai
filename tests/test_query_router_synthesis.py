@@ -5,12 +5,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mimamsa.models import Chunk, RankedChunk
-from mimamsa.pipeline.query import QueryPipeline, STRATEGIES
-from mimamsa.memory.in_memory import InMemoryConversationMemory
-from mimamsa.pipeline.retrieve import RetrievalPipeline
-from mimamsa.prompt.builder import PromptBuilder
-from mimamsa.router.query_router import classify_synthesis
+from ohara.models import Chunk, RankedChunk
+from ohara.pipeline.query import QueryPipeline, STRATEGIES
+from ohara.memory.in_memory import InMemoryConversationMemory
+from ohara.pipeline.retrieve import RetrievalPipeline
+from ohara.prompt.builder import PromptBuilder
+from ohara.router.query_router import classify_synthesis
 
 
 # ---------------------------------------------------------------------------

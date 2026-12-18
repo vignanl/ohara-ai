@@ -1,8 +1,10 @@
-# Mimamsa
+# Ohara
 
 **Ask anything about your files.**
 
-Mimamsa is a local-first document intelligence system built on a Retrieval-Augmented Generation (RAG) pipeline. Upload your PDFs, spreadsheets, contracts, or any supported document, then ask questions in plain English — it retrieves the relevant context and generates a grounded answer. Everything runs on your machine; no data leaves unless you configure a cloud LLM.
+_Formerly named Mimamsa._
+
+Ohara is a local-first document intelligence system built on a Retrieval-Augmented Generation (RAG) pipeline. Upload your PDFs, spreadsheets, contracts, or any supported document, then ask questions in plain English — it retrieves the relevant context and generates a grounded answer. Everything runs on your machine; no data leaves unless you configure a cloud LLM.
 
 ---
 
@@ -40,7 +42,7 @@ Query:   Query → Router 1 (retrieval) → Router 2 (synthesis) → LLM (prose 
 
 ### Ingest pipeline
 
-1. **Converter** — converts each file format to a canonical hybrid Markdown with ```` ```mimamsa-table ```` fences for tabular data
+1. **Converter** — converts each file format to a canonical hybrid Markdown with ```` ```ohara-table ```` fences for tabular data
 2. **EnrichmentPipeline** — classifies the document (`payslip`, `invoice`, `contract`, `report`, `receipt`, `form`, `other`), extracts the first date, and extracts key phrases
 3. **TieredChunker** — assigns a tier based on document size and chunks accordingly:
    - **T1** (< 2 000 prose tokens) — whole document as one chunk
@@ -89,8 +91,8 @@ Ollama is required for the default (fully local) setup. You can swap to OpenAI o
 
 ```bash
 # 1. Clone
-git clone https://github.com/<your-username>/mimamsa.git
-cd mimamsa
+git clone https://github.com/vignanl/ohara.git
+cd ohara
 
 # 2. Create virtual environment and install
 python -m venv .venv
@@ -104,7 +106,7 @@ cp .env.example .env
 ollama serve &
 
 # 5. Start the server
-uvicorn mimamsa.server.app:app --host 0.0.0.0 --port 8042 --reload
+uvicorn ohara.server.app:app --host 0.0.0.0 --port 8042 --reload
 # → http://localhost:8042
 ```
 
@@ -118,55 +120,55 @@ Copy `.env.example` to `.env` and set the variables you need:
 
 ```bash
 # LLM provider: ollama | anthropic | openai
-MIMAMSA_LLM_PROVIDER=ollama
-MIMAMSA_LLM_MODEL=llama3.2:3b
+OHARA_LLM_PROVIDER=ollama
+OHARA_LLM_MODEL=llama3.2:3b
 
 # Embedding provider: ollama | openai
-MIMAMSA_EMBEDDER_PROVIDER=ollama
-MIMAMSA_EMBEDDER_MODEL=nomic-embed-text
+OHARA_EMBEDDER_PROVIDER=ollama
+OHARA_EMBEDDER_MODEL=nomic-embed-text
 
 # Ollama server (if not on localhost)
-MIMAMSA_OLLAMA_BASE_URL=http://localhost:11434
+OHARA_OLLAMA_BASE_URL=http://localhost:11434
 
 # API keys (only needed for cloud providers)
-MIMAMSA_ANTHROPIC_API_KEY=
-MIMAMSA_OPENAI_API_KEY=
+OHARA_ANTHROPIC_API_KEY=
+OHARA_OPENAI_API_KEY=
 
 # Chunking
-MIMAMSA_CHUNK_SIZE=512
-MIMAMSA_CHUNK_OVERLAP=64
+OHARA_CHUNK_SIZE=512
+OHARA_CHUNK_OVERLAP=64
 
 # Tier thresholds (prose tokens)
-MIMAMSA_TIER1_TOKENS=2000
-MIMAMSA_TIER2_TOKENS=8000
+OHARA_TIER1_TOKENS=2000
+OHARA_TIER2_TOKENS=8000
 
 # Vector store
-MIMAMSA_CHROMA_DIR=./data/chroma
+OHARA_CHROMA_DIR=./data/chroma
 
 # SQLite sidecar (doc index + conversation memory)
-MIMAMSA_SQLITE_PATH=./data/mimamsa.db
+OHARA_SQLITE_PATH=./data/ohara.db
 
 # Server
-MIMAMSA_SERVER_HOST=0.0.0.0
-MIMAMSA_SERVER_PORT=8042
+OHARA_SERVER_HOST=0.0.0.0
+OHARA_SERVER_PORT=8042
 ```
 
 ### Using Anthropic Claude
 
 ```bash
-MIMAMSA_LLM_PROVIDER=anthropic
-MIMAMSA_LLM_MODEL=claude-haiku-4-5-20251001
-MIMAMSA_ANTHROPIC_API_KEY=sk-ant-...
+OHARA_LLM_PROVIDER=anthropic
+OHARA_LLM_MODEL=claude-haiku-4-5-20251001
+OHARA_ANTHROPIC_API_KEY=sk-ant-...
 ```
 
 ### Using OpenAI
 
 ```bash
-MIMAMSA_LLM_PROVIDER=openai
-MIMAMSA_LLM_MODEL=gpt-4o-mini
-MIMAMSA_EMBEDDER_PROVIDER=openai
-MIMAMSA_EMBEDDER_MODEL=text-embedding-3-small
-MIMAMSA_OPENAI_API_KEY=sk-...
+OHARA_LLM_PROVIDER=openai
+OHARA_LLM_MODEL=gpt-4o-mini
+OHARA_EMBEDDER_PROVIDER=openai
+OHARA_EMBEDDER_MODEL=text-embedding-3-small
+OHARA_OPENAI_API_KEY=sk-...
 ```
 
 ---
@@ -274,18 +276,18 @@ The unit test suite covers converters, chunking, enrichment, retrieval routing, 
 
 ## Retrieval Benchmarks
 
-Mimamsa is evaluated against the **EManual benchmark** — 73 QA pairs from Samsung device manuals. This is a realistic proxy for personal document RAG: structured prose, domain-specific vocabulary, short factual questions.
+Ohara is evaluated against the **EManual benchmark** — 73 QA pairs from Samsung device manuals. This is a realistic proxy for personal document RAG: structured prose, domain-specific vocabulary, short factual questions.
 
 **Results as of 2026-05-18:**
 
 | System | Config | R@5 | P@5 | MRR | S10 R@5 | TV R@5 |
 |---|---|---|---|---|---|---|
-| Mimamsa | no-reranker | 0.59 | 0.12 | 0.42 | 0.72 | 0.42 |
-| Mimamsa | bge-reranker-base | **0.67** | 0.13 | **0.56** | **0.82** | 0.48 |
+| Ohara | no-reranker | 0.59 | 0.12 | 0.42 | 0.72 | 0.42 |
+| Ohara | bge-reranker-base | **0.67** | 0.13 | **0.56** | **0.82** | 0.48 |
 | Khoj | vector-only | 0.67 | 0.15 | 0.57 | 0.78 | **0.55** |
 
-- Mimamsa with reranker **ties Khoj** on overall Recall@5 (0.67)
-- Mimamsa **wins on structured content** (S10 manuals: 0.82 vs 0.78)
+- Ohara with reranker **ties Khoj** on overall Recall@5 (0.67)
+- Ohara **wins on structured content** (S10 manuals: 0.82 vs 0.78)
 - Khoj wins on shorter, informal content (TV remote: 0.55 vs 0.48)
 
 **Thresholds:** broken < 0.65 | acceptable 0.65–0.79 | solid 0.80+
@@ -296,7 +298,7 @@ Mimamsa is evaluated against the **EManual benchmark** — 73 QA pairs from Sams
 # One-time: download benchmark data
 bash evals/download_eval_data.sh
 
-# Mimamsa retrieval eval (~30 min, requires Ollama)
+# Ohara retrieval eval (~30 min, requires Ollama)
 python evals/eval_retrieval.py
 
 # Khoj comparison eval (requires Khoj running via Docker — see evals/README.md)
@@ -313,8 +315,8 @@ See [evals/README.md](evals/README.md) for the full eval guide, Docker setup ins
 ## Project Structure
 
 ```
-mimamsa/
-├── mimamsa/              # Core library
+ohara/
+├── ohara/              # Core library
 │   ├── converters/       # Per-format converters → hybrid Markdown
 │   ├── chunker/          # TieredChunker (T1/T2/T3) + RecursiveTextChunker
 │   ├── codegen/          # Table code-gen: extractor, generator, sandbox
@@ -347,11 +349,11 @@ mimamsa/
 ## Library Usage
 
 ```python
-from mimamsa import build_ingestion_pipeline, build_query_pipeline
-from mimamsa.config import MimamsaConfig
-from mimamsa.sources.local import LocalFileSystemSource
+from ohara import build_ingestion_pipeline, build_query_pipeline
+from ohara.config import OharaConfig
+from ohara.sources.local import LocalFileSystemSource
 
-config = MimamsaConfig.from_env()
+config = OharaConfig.from_env()
 source = LocalFileSystemSource("./my-docs", extensions=[".pdf", ".docx", ".xlsx"])
 
 # Ingest (with enrichment enabled by default)

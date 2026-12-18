@@ -1,0 +1,89 @@
+from ohara.config import OharaConfig
+from ohara.chunker.recursive import RecursiveTextChunker
+from ohara.chunker.tiered import TieredChunker
+from ohara.store.chroma import ChromaVectorStore
+from ohara.reranker.cross_encoder import CrossEncoderReranker
+from ohara.memory.sqlite import SQLiteConversationMemory
+from ohara.prompt.builder import PromptBuilder
+from ohara.pipeline.retrieve import RetrievalPipeline
+from ohara.pipeline.query import QueryPipeline
+from ohara.codegen.generator import TableCodeGenerator
+
+
+def build_embedder(config: OharaConfig):
+    if config.embedder_provider == "ollama":
+        from ohara.embedder.ollama import OllamaEmbedder
+        return OllamaEmbedder(model=config.embedder_model, base_url=config.ollama_base_url)
+    elif config.embedder_provider == "openai":
+        from ohara.embedder.openai import OpenAIEmbedder
+        return OpenAIEmbedder(api_key=config.openai_api_key, model=config.embedder_model)
+    raise ValueError(f"Unknown embedder provider: {config.embedder_provider}")
+
+
+def build_llm(config: OharaConfig):
+    if config.llm_provider == "ollama":
+        from ohara.llm.ollama import OllamaLLM
+        return OllamaLLM(model=config.llm_model, base_url=config.ollama_base_url)
+    elif config.llm_provider == "anthropic":
+        from ohara.llm.anthropic import AnthropicLLM
+        return AnthropicLLM(api_key=config.anthropic_api_key, model=config.llm_model)
+    elif config.llm_provider == "openai":
+        from ohara.llm.openai import OpenAILLM
+        return OpenAILLM(api_key=config.openai_api_key, model=config.llm_model)
+    raise ValueError(f"Unknown LLM provider: {config.llm_provider}")
+
+
+def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
+    embedder = build_embedder(config)
+    store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
+    reranker = CrossEncoderReranker()
+    retrieval = RetrievalPipeline(
+        embedder=embedder,
+        store=store,
+        reranker=reranker,
+        top_k_retrieve=config.top_k_retrieve,
+        top_k_rerank=config.top_k_rerank,
+    )
+    llm = build_llm(config)
+    return QueryPipeline(
+        retrieval=retrieval,
+        memory=SQLiteConversationMemory(db_path=config.sqlite_path),
+        prompt_builder=PromptBuilder(),
+        llm=llm,
+        code_gen=TableCodeGenerator(llm=llm),
+    )
+
+
+def build_ingestion_pipeline(
+    config: OharaConfig,
+    source,
+    with_enrichment: bool = True,
+):
+    """Build a fully-wired IngestionPipeline for the given DocumentSource."""
+    from ohara.converters.base import ConverterRegistry
+    from ohara.pipeline.ingest import IngestionPipeline
+    from ohara.pipeline.enrich import default_enrichment_pipeline
+    from ohara.store.sqlite_index import SQLiteDocIndex
+
+    embedder = build_embedder(config)
+    store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
+    prose_chunker = RecursiveTextChunker(
+        chunk_size=config.chunk_size, chunk_overlap=config.chunk_overlap
+    )
+    tiered_chunker = TieredChunker(
+        prose_chunker=prose_chunker,
+        tier1_threshold=config.tier1_token_threshold,
+        tier2_threshold=config.tier2_token_threshold,
+    )
+    doc_index = SQLiteDocIndex(db_path=config.sqlite_path)
+    enrichment = default_enrichment_pipeline() if with_enrichment else None
+
+    return IngestionPipeline(
+        source=source,
+        converter_registry=ConverterRegistry.default(),
+        tiered_chunker=tiered_chunker,
+        embedder=embedder,
+        store=store,
+        doc_index=doc_index,
+        enrichment=enrichment,
+    )

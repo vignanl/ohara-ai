@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mimamsa.chunker.recursive import RecursiveTextChunker
-from mimamsa.chunker.tiered import TieredChunker, _split_on_headings
-from mimamsa.models import DocumentMeta, HybridDocument, HybridPage
-from mimamsa.router.retrieval_router import assign_tier
+from ohara.chunker.recursive import RecursiveTextChunker
+from ohara.chunker.tiered import TieredChunker, _split_on_headings
+from ohara.models import DocumentMeta, HybridDocument, HybridPage
+from ohara.router.retrieval_router import assign_tier
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -19,7 +19,7 @@ def _make_doc(word_count: int, has_table: bool = False) -> HybridDocument:
     prose = " ".join(f"word{i}" for i in range(word_count))
     content = prose
     if has_table:
-        content += '\n\n```mimamsa-table\n{"headers":["A"],"rows":[["1"]]}\n```'
+        content += '\n\n```ohara-table\n{"headers":["A"],"rows":[["1"]]}\n```'
     page = HybridPage(page_number=1, content=content, has_tables=has_table)
     meta = DocumentMeta(
         id="test-id",
@@ -177,7 +177,7 @@ class TestTieredChunker:
 
     def test_t2_table_chunk_has_has_tables_true(self, chunker):
         prose = " ".join(f"w{i}" for i in range(3000))
-        table = '\n\n```mimamsa-table\n{"headers":["A"],"rows":[["1"]]}\n```'
+        table = '\n\n```ohara-table\n{"headers":["A"],"rows":[["1"]]}\n```'
         page = HybridPage(page_number=1, content=prose + table, has_tables=True)
         meta = DocumentMeta(
             id="t2tab-id", source="local", path="/tmp/t2tab.pdf",

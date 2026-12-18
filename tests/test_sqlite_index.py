@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mimamsa.store.sqlite_index import DocRecord, SQLiteDocIndex
+from ohara.store.sqlite_index import DocRecord, SQLiteDocIndex
 
 
 def _now() -> datetime:

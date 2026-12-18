@@ -1,4 +1,4 @@
-# Mimamsa Eval Suite
+# Ohara Eval Suite
 
 Two complementary evaluation layers that together answer: *is the system working correctly, and is it good enough to compete?*
 
@@ -35,7 +35,7 @@ Regression guard for the full pipeline. Catches breakage in routing, retrieval, 
 
 ```bash
 # Requires Ollama running with nomic-embed-text and llama3.2:3b pulled
-cd mimamsa
+cd ohara
 pytest evals/ -v -m integration
 ```
 
@@ -82,11 +82,11 @@ The same 73 questions are used for every system so comparisons are fair.
 ### One-time data download
 
 ```bash
-# From the mimamsa/ project root:
+# From the ohara/ project root:
 bash evals/download_eval_data.sh
 ```
 
-Downloads four files into `../eval_data/` (one level above `mimamsa/`):
+Downloads four files into `../eval_data/` (one level above `ohara/`):
 
 ```
 eval_data/
@@ -98,7 +98,7 @@ eval_data/
 
 ---
 
-## Mimamsa Retrieval Eval (`eval_retrieval.py`)
+## Ohara Retrieval Eval (`eval_retrieval.py`)
 
 ### What it measures
 
@@ -120,7 +120,7 @@ ollama pull nomic-embed-text
 ### Running
 
 ```bash
-cd mimamsa
+cd ohara
 python evals/eval_retrieval.py
 ```
 
@@ -136,7 +136,7 @@ python evals/eval_retrieval.py --analyze-gt
 For each question:
 1. Normalize answer text (collapse whitespace)
 2. Try to find which corpus section contains the answer using progressive snippets: 80 → 60 → 40 chars
-3. Chunk that section with Mimamsa's exact `RecursiveTextChunker` (chunk_size=512, overlap=64)
+3. Chunk that section with Ohara's exact `RecursiveTextChunker` (chunk_size=512, overlap=64)
 4. The chunk(s) containing the answer are the GT set
 5. A retrieval pass scores 1.0 if any top-5 chunk ID is in the GT set
 
@@ -148,7 +148,7 @@ For each question:
 
 Apples-to-apples comparison against [Khoj](https://github.com/khoj-ai/khoj), an open-source personal AI assistant targeting the same use case. Same corpus, same 73 questions, same metrics.
 
-**GT method for Khoj:** entry text matching — a hit if any returned chunk's `entry` text contains the answer substring. Equivalent to Mimamsa's chunk-level GT, without needing to know Khoj's internal chunk IDs.
+**GT method for Khoj:** entry text matching — a hit if any returned chunk's `entry` text contains the answer substring. Equivalent to Ohara's chunk-level GT, without needing to know Khoj's internal chunk IDs.
 
 ### Setup (one time)
 
@@ -169,7 +169,7 @@ Health check: `curl http://localhost:42110/api/health` → `{"email": "default@e
 ### Running
 
 ```bash
-cd mimamsa
+cd ohara
 
 # First run: ingest corpus + eval (~5 min)
 python evals/eval_khoj.py
@@ -224,7 +224,7 @@ Every eval run appends one JSON record per run to `evals/results.jsonl`. Use `sh
 
 ```bash
 python evals/show_results.py              # full history table
-python evals/show_results.py --system mimamsa   # filter by system
+python evals/show_results.py --system ohara   # filter by system
 python evals/show_results.py --last 5     # most recent 5 runs
 ```
 
@@ -232,16 +232,16 @@ python evals/show_results.py --last 5     # most recent 5 runs
 
 | System | Run | R@5 | P@5 | MRR | S10 R@5 | TV R@5 |
 |---|---|---|---|---|---|---|
-| Mimamsa | no-reranker | 0.59 | 0.12 | 0.42 | 0.72 | 0.42 |
-| Mimamsa | bge-reranker-base | 0.67 | 0.13 | 0.56 | 0.82 | 0.48 |
+| Ohara | no-reranker | 0.59 | 0.12 | 0.42 | 0.72 | 0.42 |
+| Ohara | bge-reranker-base | 0.67 | 0.13 | 0.56 | 0.82 | 0.48 |
 | Khoj | vector-only | 0.67 | 0.15 | 0.57 | 0.78 | 0.55 |
 
 **Key observations:**
-- Mimamsa with reranker ties Khoj vector-only overall (R@5=0.67)
-- Mimamsa wins on S10 (0.82 vs 0.78) — reranker earns its keep on structured device manuals
+- Ohara with reranker ties Khoj vector-only overall (R@5=0.67)
+- Ohara wins on S10 (0.82 vs 0.78) — reranker earns its keep on structured device manuals
 - Khoj wins on Smart TV (0.55 vs 0.48) — `thenlper/gte-small` handles shorter, informal TV remote content better
 - Khoj's reranker was inactive (`cross-score=null`) in this self-hosted run — enabling it would likely push Khoj ahead
-- Reranker delta MRR for Mimamsa: +0.14 (no-reranker 0.42 → reranker 0.56)
+- Reranker delta MRR for Ohara: +0.14 (no-reranker 0.42 → reranker 0.56)
 
 **Thresholds to aim for:**
 
@@ -251,7 +251,7 @@ python evals/show_results.py --last 5     # most recent 5 runs
 | Acceptable | 0.65 – 0.79 |
 | Solid | 0.80+ |
 
-Mimamsa with reranker clears "solid" on S10. Smart TV is below "acceptable" for both systems, largely due to data quality (16/50 TV questions have paraphrased answers with no verbatim GT).
+Ohara with reranker clears "solid" on S10. Smart TV is below "acceptable" for both systems, largely due to data quality (16/50 TV questions have paraphrased answers with no verbatim GT).
 
 ---
 
@@ -262,7 +262,7 @@ evals/
   README.md                 This file
   results.jsonl             Append-only results log (one JSON record per run)
   show_results.py           Comparison table viewer
-  eval_retrieval.py         Mimamsa retrieval eval (Recall@5, P@5, MRR)
+  eval_retrieval.py         Ohara retrieval eval (Recall@5, P@5, MRR)
   eval_khoj.py              Khoj retrieval eval for direct comparison
   download_eval_data.sh     One-time data download script
   setup_khoj.sh             One-time Khoj Docker setup helper

@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mimamsa.models import DocumentMeta, HybridDocument, HybridPage
-from mimamsa.pipeline.enrich import (
+from ohara.models import DocumentMeta, HybridDocument, HybridPage
+from ohara.pipeline.enrich import (
     DateExtractor,
     DocCategoryEnricher,
     EnrichmentPipeline,

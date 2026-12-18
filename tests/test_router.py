@@ -1,4 +1,4 @@
-from mimamsa.pipeline.router import classify
+from ohara.pipeline.router import classify
 
 
 def test_summary_queries():

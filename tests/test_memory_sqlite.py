@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from mimamsa.memory.sqlite import SQLiteConversationMemory
-from mimamsa.models import Message
+from ohara.memory.sqlite import SQLiteConversationMemory
+from ohara.models import Message
 
 
 @pytest.fixture

@@ -1,5 +1,5 @@
 [project]
-name = "mimamsa"
+name = "ohara-ai"
 version = "0.1.0"
 description = "Document intelligence — ask anything about your files"
 requires-python = ">=3.11"
@@ -28,7 +28,7 @@ openai = ["openai>=1.30.0"]
 dev = ["pytest", "pytest-cov", "pytest-asyncio", "ruff", "mypy", "httpx"]
 
 [project.scripts]
-mimamsa-server = "mimamsa.server.app:main"
+ohara-server = "ohara.server.app:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -37,3 +37,6 @@ build-backend = "hatchling.build"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ohara"]

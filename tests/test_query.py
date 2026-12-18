@@ -1,9 +1,9 @@
 from unittest.mock import MagicMock
-from mimamsa.pipeline.query import QueryPipeline, STRATEGIES
-from mimamsa.pipeline.retrieve import RetrievalPipeline
-from mimamsa.memory.in_memory import InMemoryConversationMemory
-from mimamsa.prompt.builder import PromptBuilder
-from mimamsa.models import RankedChunk, Chunk
+from ohara.pipeline.query import QueryPipeline, STRATEGIES
+from ohara.pipeline.retrieve import RetrievalPipeline
+from ohara.memory.in_memory import InMemoryConversationMemory
+from ohara.prompt.builder import PromptBuilder
+from ohara.models import RankedChunk, Chunk
 
 
 def make_ranked_chunk(
@@ -61,7 +61,7 @@ def test_memory_is_updated():
 def test_prompt_builder_system():
     builder = PromptBuilder()
     prompt = builder.build_system_prompt()
-    assert "Mimamsa" in prompt
+    assert "Ohara" in prompt
     assert "context" in prompt.lower()
 
 

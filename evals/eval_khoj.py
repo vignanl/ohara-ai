@@ -10,7 +10,7 @@ TRUE APPLES-TO-APPLES COMPARISON
   Both systems are measured by the same criterion: did any top-5 retrieved
   chunk contain the answer text?
 
-  Mimamsa (eval_retrieval.py): verified via chunk ID — GT chunk ID must appear
+  Ohara (eval_retrieval.py): verified via chunk ID — GT chunk ID must appear
   in the top-5 retrieved IDs.
 
   Khoj (this script): verified via entry text — the `entry` field returned by
@@ -19,7 +19,7 @@ TRUE APPLES-TO-APPLES COMPARISON
 
   These are equivalent: both check "did you retrieve the chunk containing the
   answer?" The same exclusion rules apply to both (no GT section: 21 questions;
-  answer spans Mimamsa chunk boundary: 6 questions → 73 usable questions).
+  answer spans Ohara chunk boundary: 6 questions → 73 usable questions).
 
 SETUP
     # 1. Clone and start Khoj
@@ -37,7 +37,7 @@ SETUP
     #   Open http://localhost:42110 → Settings → API Keys → create a token
     #   OR set ANONYMOUS_MODE=true in docker-compose.yml to skip auth entirely
 
-    # 3. Run eval (from mimamsa/ project root)
+    # 3. Run eval (from ohara/ project root)
     export KHOJ_API_KEY=your-token    # omit if anonymous mode
     python evals/eval_khoj.py
 
@@ -51,7 +51,7 @@ SETUP
     python evals/eval_khoj.py --skip-ingest --inspect
 
 DATA
-    eval_data/ must exist one directory above mimamsa/.
+    eval_data/ must exist one directory above ohara/.
     Download: bash evals/download_eval_data.sh
 
 ENV VARS
@@ -73,7 +73,7 @@ from typing import Optional
 
 import requests
 
-ROOT        = Path(__file__).parent.parent          # mimamsa/
+ROOT        = Path(__file__).parent.parent          # ohara/
 DATA_DIR    = ROOT.parent / "eval_data"             # Personal Assistant/eval_data/
 RESULTS_LOG = Path(__file__).parent / "results.jsonl"
 sys.path.insert(0, str(ROOT))
@@ -129,10 +129,10 @@ def find_gt_section(answer: str, corpus: dict[str, str]) -> Optional[str]:
 
 
 def _build_section_chunks(corpus: dict[str, str]):
-    """Return {sec_id: [Chunk, ...]} using ragcore's exact chunker/config."""
-    from mimamsa.chunker.recursive import RecursiveTextChunker
-    from mimamsa.config import MimamsaConfig
-    config  = MimamsaConfig.from_env()
+    """Return {sec_id: [Chunk, ...]} using Ohara's exact chunker/config."""
+    from ohara.chunker.recursive import RecursiveTextChunker
+    from ohara.config import OharaConfig
+    config  = OharaConfig.from_env()
     chunker = RecursiveTextChunker(chunk_size=config.chunk_size, chunk_overlap=config.chunk_overlap)
     result: dict[str, list] = {}
     for sec_id, text in corpus.items():
@@ -261,7 +261,7 @@ def search_khoj(query: str, inspect: bool = False) -> list[dict]:
         return []
 
 
-# ── Entry-text matching (apples-to-apples with Mimamsa chunk-level GT) ────────
+# ── Entry-text matching (apples-to-apples with Ohara chunk-level GT) ────────
 
 def answer_in_entry(answer: str, entry: str) -> bool:
     """True if the chunk entry text contains the answer snippet."""
@@ -306,7 +306,7 @@ def run_pass(
         first = False
 
         # Chunk-level GT via entry text: a hit if any returned chunk contains
-        # the answer — equivalent to Mimamsa's chunk ID matching.
+        # the answer — equivalent to Ohara's chunk ID matching.
         top5 = hits[:5]
         r5 = 1.0 if any(answer_in_entry(answer, h["entry"]) for h in top5) else 0.0
         p5 = sum(1 for h in top5 if answer_in_entry(answer, h["entry"])) / 5
@@ -343,7 +343,7 @@ def run_pass(
 
 def analyze_gt(s10_corpus, s10_qa, tv_corpus, tv_qa):
     print("\n=== GROUND TRUTH COVERAGE ===\n")
-    print("Building chunk index (uses ragcore chunker)...")
+    print("Building chunk index (uses Ohara chunker)...")
     s10_chunks = _build_section_chunks(s10_corpus)
     tv_chunks  = _build_section_chunks(tv_corpus)
 
@@ -461,7 +461,7 @@ Recall@5:             {r['recall_5']:.2f}
 Precision@5:          {r['precision_5']:.2f}
 MRR:                  {r['mrr']:.2f}
 
---- Mimamsa baseline (eval_retrieval.py, same chunk-level GT, same 73 questions) ---
+--- Ohara baseline (eval_retrieval.py, same chunk-level GT, same 73 questions) ---
   No-reranker  → R@5=0.59  P@5=0.12  MRR=0.42
   bge-reranker → R@5=0.67  P@5=0.13  MRR=0.56
 
