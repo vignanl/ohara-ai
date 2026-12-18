@@ -81,12 +81,14 @@ class QueryPipeline:
             relevant_chunks.sort(key=lambda c: c.chunk.metadata.get("chunk_index", 0))
         return query_type, relevant_chunks
 
-    def query(self, question: str, conversation_id: str = "default") -> QueryResult:
-        start = time.monotonic()
-
-        # Router 1: retrieval strategy
-        query_type, relevant_chunks = self.retrieve_context(question)
-
+    def generate_answer(
+        self,
+        question: str,
+        query_type: QueryType,
+        relevant_chunks: list[RankedChunk],
+        conversation_id: str = "default",
+    ) -> str:
+        """Router 2 + generation over an already-retrieved context. Reads history; never writes memory."""
         # Router 2: synthesis strategy
         synthesis_type: SynthesisType = classify_synthesis(question)
 
@@ -132,6 +134,16 @@ class QueryPipeline:
                 )
 
             answer = self.llm.generate(system_prompt, user_prompt)
+
+        return answer
+
+    def query(self, question: str, conversation_id: str = "default") -> QueryResult:
+        start = time.monotonic()
+
+        # Router 1: retrieval strategy
+        query_type, relevant_chunks = self.retrieve_context(question)
+
+        answer = self.generate_answer(question, query_type, relevant_chunks, conversation_id)
 
         self.memory.add(conversation_id, Message(role="user", content=question))
         self.memory.add(conversation_id, Message(role="assistant", content=answer))

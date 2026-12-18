@@ -25,7 +25,15 @@ V2_COLS = [
     ("answer_hit@2048", "Ans@2k"),
     ("context_tokens_p50", "CtxTok"),
     ("retrieval_ms_p50", "Ret ms"),
-    ("answer_accuracy", "AnsAcc"),
+]
+
+GEN_COLS = [
+    ("judge_score", "Score"),
+    ("correct", "Correct"),
+    ("partial", "Partial"),
+    ("incorrect", "Wrong"),
+    ("no_answer", "NoAns"),
+    ("needle_accuracy", "Needle"),
     ("answer_s_p50", "Ans s"),
 ]
 
@@ -61,7 +69,27 @@ def print_v2(rows: list[dict]) -> None:
                     f"{commit:<14} {machine[:14]:<14}") if i == 0 else " " * 71
             print(f"{lead} {name:<11} {s['n']:>3}" + "".join(f"{_fmt(s.get(k)):>8}" for k, _ in V2_COLS))
     print("\nDocR = gold document in the context at rank 1 / within 5; Ans@1k = answer within the first"
-          "\n1024 context tokens; CtxTok = median context tokens; AnsAcc = LLM answer contains the gold answer.")
+          "\n1024 context tokens; CtxTok = median context tokens.")
+
+
+def print_generation(rows: list[dict]) -> None:
+    runs = [r for r in rows if r.get("generation")]
+    if not runs:
+        return
+    print("\nAnswer quality (same retrieved context for every model; unambiguous slice where present):")
+    head = f"{'when':<11} {'dataset':<12} {'judge':<28} {'model':<40} {'n':>3}"
+    head += "".join(f"{short:>8}" for _, short in GEN_COLS)
+    print(head)
+    print("-" * len(head))
+    for r in runs:
+        gen = r["generation"]
+        for i, (spec, m) in enumerate(gen["models"].items()):
+            s = m.get("unambiguous", m["overall"])
+            lead = (f"{r['timestamp'][:10]:<11} {r['dataset']:<12} {(gen.get('judge') or '-')[-28:]:<28}"
+                    if i == 0 else " " * 52)
+            print(f"{lead} {spec[-40:]:<40} {s['n']:>3}" + "".join(f"{_fmt(s.get(k)):>8}" for k, _ in GEN_COLS))
+    print("\nScore = judge mean (correct 1, partial 0.5); Needle = answer contains the exact gold value."
+          "\nAns s = median answer latency: cloud models are timed over the network, not comparable with local.")
 
 
 def print_v1(rows: list[dict]) -> None:
@@ -88,6 +116,7 @@ def main() -> None:
         v2 = v2[-args.last:]
     if v2:
         print_v2(v2)
+        print_generation(v2)
     else:
         print("No harness v2 runs yet: python -m evals.run_eval")
     if v1 and not args.dataset:

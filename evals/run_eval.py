@@ -4,8 +4,14 @@ through the real query path (routing, retrieval, reranking, thresholds) and scor
 would be put in front of the LLM.
 
     python -m evals.run_eval                          # all datasets, retrieval only
-    python -m evals.run_eval --dataset personal_in --generate   # also run the LLM
     python -m evals.run_eval --label "small-chunks"   # tag the run in results.jsonl
+
+    # answer quality: same retrieved context, several models, one judge
+    python -m evals.run_eval --dataset personal_in \
+        --llm ollama:llama3.2:3b --llm openrouter:qwen/qwen3.5-9b \
+        --judge openrouter:anthropic/claude-opus-5.5
+
+Model specs are documented in evals/llms.py. --generate adds the server's configured LLM.
 
 Configuration comes from the usual OHARA_* env vars (Ollama URL, models, chunk sizes),
 so the same command measures a laptop or a GPU box. Each run appends one summary line
@@ -28,7 +34,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from evals.datasets import EVALS_DIR, REPO_ROOT, Dataset, Question, load_emanual, load_personal_in
-from evals.metrics import BUDGETS, aggregate, answer_end_token, doc_rank, find_needle
+from concurrent.futures import ThreadPoolExecutor
+
+from evals.judge import judge as judge_answer
+from evals.llms import build_eval_llm, is_local
+from evals.metrics import (BUDGETS, aggregate, aggregate_generation, answer_end_token, doc_rank,
+                           find_needle)
 
 RESULTS_FILE = EVALS_DIR / "results.jsonl"
 RUNS_DIR = EVALS_DIR / "runs"
@@ -81,7 +92,7 @@ def build_pipelines(config):
     )
 
 
-def evaluate_question(q: Question, qp, count_tokens, generate: bool) -> dict:
+def evaluate_question(q: Question, qp, count_tokens) -> tuple[dict, str, list]:
     t0 = time.perf_counter()
     query_type, ctx = qp.retrieve_context(q.question)
     retrieval_ms = (time.perf_counter() - t0) * 1000
@@ -113,23 +124,82 @@ def evaluate_question(q: Question, qp, count_tokens, generate: bool) -> dict:
             for n, c in zip(names, ctx)
         ],
     }
-    if generate:
-        t0 = time.perf_counter()
-        result = qp.query(q.question, conversation_id=f"eval-{q.id}-{time.time_ns()}")
-        row["answer_s"] = round(time.perf_counter() - t0, 2)
-        row["answer"] = result.answer
-        row["answer_correct"] = find_needle(result.answer, q.needles) is not None
-    return row
+    return row, query_type, ctx
 
 
-def run_dataset(ds: Dataset, generate: bool, label: str, work: Path) -> dict:
+def _answer_pipeline(qp, spec: str, config):
+    """A query pipeline sharing qp's retrieval but answering with the model in spec."""
+    from ohara import build_llm
+    from ohara.memory.in_memory import InMemoryConversationMemory
+    from ohara.pipeline.query import QueryPipeline
+    from ohara.prompt.builder import PromptBuilder
+    from ohara.codegen.generator import TableCodeGenerator
+
+    llm = build_llm(config) if spec == "server" else build_eval_llm(spec)
+    return QueryPipeline(retrieval=qp.retrieval, memory=InMemoryConversationMemory(),
+                         prompt_builder=PromptBuilder(), llm=llm,
+                         code_gen=TableCodeGenerator(llm=llm))
+
+
+def generate_answers(ds: Dataset, rows, contexts, qp, config, specs, judge_spec, workers) -> None:
+    """Fill row["gen"][spec] for every model: answer, latency, needle hit, judge verdict."""
+    needle_scoring = ds.name != "emanual"   # emanual needles are copied paragraph prefixes
+    by_id = {q.id: q for q in ds.questions}
+    for row in rows:
+        row["gen"] = {}
+
+    for spec in specs:
+        amp = _answer_pipeline(qp, spec, config)
+
+        def one(i: int) -> None:
+            row, (query_type, ctx) = rows[i], contexts[i]
+            q = by_id[row["id"]]
+            g: dict = {}
+            t0 = time.perf_counter()
+            try:
+                g["answer"] = amp.generate_answer(q.question, query_type, ctx, f"eval-{q.id}")
+            except Exception as e:   # one failed call must not sink a 30-minute run
+                g["error"] = f"{type(e).__name__}: {e}"[:300]
+            g["answer_s"] = round(time.perf_counter() - t0, 2)
+            if "answer" in g and needle_scoring and not q.weak:
+                g["needle_hit"] = find_needle(g["answer"], q.needles) is not None
+            row["gen"][spec] = g
+
+        n_workers = 1 if spec == "server" or is_local(spec) else workers
+        print(f"   generating with {spec} ({n_workers} parallel)", flush=True)
+        with ThreadPoolExecutor(n_workers) as pool:
+            list(pool.map(one, range(len(rows))))
+        errs = sum(1 for r in rows if r["gen"][spec].get("error"))
+        if errs:
+            print(f"   {errs} errors, e.g. {next(r['gen'][spec]['error'] for r in rows if r['gen'][spec].get('error'))}")
+
+    if not judge_spec:
+        return
+    jllm = build_eval_llm(judge_spec)
+    jobs = [(r, spec) for r in rows for spec in specs if "answer" in r["gen"][spec]]
+    print(f"   judging {len(jobs)} answers with {judge_spec}", flush=True)
+
+    def grade(job) -> None:
+        row, spec = job
+        q = by_id[row["id"]]
+        try:
+            row["gen"][spec].update(judge_answer(jllm, q.question, q.reference, row["gen"][spec]["answer"]))
+        except Exception as e:
+            row["gen"][spec].update({"verdict": "error", "reason": f"{type(e).__name__}: {e}"[:300]})
+
+    with ThreadPoolExecutor(1 if is_local(judge_spec) else workers) as pool:
+        list(pool.map(grade, jobs))
+
+
+def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: str, work: Path,
+                workers: int = 8, smoke: bool = False) -> dict:
     from ohara.config import SUPPORTED_EXTENSIONS, OharaConfig
     from ohara.sources.local import LocalFileSystemSource
 
-    if generate and ds.name == "emanual":
-        print("   note: --generate skipped for emanual (answers are paragraphs; exact-match scoring "
-              "would be meaningless)")
-        generate = False
+    if specs and ds.name == "emanual" and not judge_spec:
+        print("   note: generation skipped for emanual: its answers are paragraphs, so they need "
+              "--judge")
+        specs = []
 
     config = OharaConfig.from_env()
     config.chroma_persist_dir = str(work / f"{ds.name}_chroma")
@@ -149,11 +219,16 @@ def run_dataset(ds: Dataset, generate: bool, label: str, work: Path) -> dict:
 
     qp.retrieve_context("warm up the embedder and reranker")   # keep model load out of timings
 
-    rows = []
+    rows, contexts = [], []
     for i, q in enumerate(ds.questions, 1):
-        rows.append(evaluate_question(q, qp, count_tokens, generate))
+        row, query_type, ctx = evaluate_question(q, qp, count_tokens)
+        rows.append(row)
+        contexts.append((query_type, ctx))
         if i % 10 == 0 or i == len(ds.questions):
             print(f"   {i}/{len(ds.questions)}", flush=True)
+
+    if specs:
+        generate_answers(ds, rows, contexts, qp, config, specs, judge_spec, workers)
 
     groups = sorted({r["group"] for r in rows})
     summary = {
@@ -171,7 +246,6 @@ def run_dataset(ds: Dataset, generate: bool, label: str, work: Path) -> dict:
                                                       "docs_dirs", "server_host", "server_port")
         },
         "reranker": "BAAI/bge-reranker-base",
-        "generate": generate,
         "ingest": {
             "docs": stats.indexed, "chunks": n_chunks, "seconds": round(ingest_s, 1),
             "errors": [{"path": Path(p).name, "error": e} for p, e in stats.errors],
@@ -182,6 +256,18 @@ def run_dataset(ds: Dataset, generate: bool, label: str, work: Path) -> dict:
         **({"unambiguous": aggregate([r for r in rows if not r["ambiguous"]])}
            if any(r["ambiguous"] for r in rows) else {}),
     }
+    if specs:
+        unamb = [r for r in rows if not r["ambiguous"]]
+        summary["generation"] = {
+            "judge": judge_spec,
+            "models": {
+                spec: {
+                    "overall": aggregate_generation(rows, spec),
+                    **({"unambiguous": aggregate_generation(unamb, spec)} if len(unamb) < len(rows) else {}),
+                }
+                for spec in specs
+            },
+        }
 
     RUNS_DIR.mkdir(exist_ok=True)
     stamp = summary["timestamp"].replace(":", "").replace("+0000", "Z")
@@ -189,8 +275,9 @@ def run_dataset(ds: Dataset, generate: bool, label: str, work: Path) -> dict:
     with open(detail, "w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    with open(RESULTS_FILE, "a") as f:
-        f.write(json.dumps(summary, ensure_ascii=False) + "\n")
+    if not smoke:
+        with open(RESULTS_FILE, "a") as f:
+            f.write(json.dumps(summary, ensure_ascii=False) + "\n")
     summary["_detail_file"] = str(detail)
     return summary
 
@@ -200,8 +287,6 @@ def print_summary(s: dict) -> None:
     cols = ["n", "doc_recall@1", "doc_recall@5", "doc_mrr", "doc_recall@20_vector",
             "answer_in_context", *[f"answer_hit@{b}" for b in BUDGETS],
             "context_tokens_p50", "retrieval_ms_p50", "retrieval_ms_p95"]
-    if "answer_accuracy" in o:
-        cols += ["answer_accuracy", "answer_s_p50", "answer_s_p95"]
     rows = [("overall", o)]
     if "unambiguous" in s:
         rows.append(("unambiguous", s["unambiguous"]))
@@ -212,6 +297,16 @@ def print_summary(s: dict) -> None:
     print(" " * width + "".join(f"{name:>12}" for name, _ in rows))
     for c in cols:
         print(f"{c:<{width}}" + "".join(f"{str(m.get(c)):>12}" for _, m in rows))
+    gen = s.get("generation")
+    if gen:
+        slice_name = "unambiguous" if any("unambiguous" in m for m in gen["models"].values()) else "overall"
+        print(f"\nanswer quality ({slice_name} questions; judge: {gen['judge'] or 'none'})")
+        gcols = ["judge_score", "correct", "partial", "incorrect", "no_answer", "needle_accuracy",
+                 "errors", "answer_s_p50"]
+        print(f"{'model':<44}" + "".join(f"{c[:11]:>12}" for c in gcols))
+        for spec, m in gen["models"].items():
+            mm = m.get(slice_name, m["overall"])
+            print(f"{spec[:44]:<44}" + "".join(f"{str(mm.get(c)):>12}" for c in gcols))
     print(f"per-question detail: {s['_detail_file']}")
 
 
@@ -219,11 +314,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", choices=["personal_in", "emanual", "all"], default="all")
     ap.add_argument("--generate", action="store_true",
-                    help="also run the LLM and score answers (slow on small machines)")
+                    help="also answer with the server's configured LLM (slow on small machines)")
+    ap.add_argument("--llm", action="append", default=[], metavar="SPEC",
+                    help="answer with this model too; repeatable (see evals/llms.py)")
+    ap.add_argument("--judge", metavar="SPEC", help="grade answers against the reference with this model")
+    ap.add_argument("--workers", type=int, default=8, help="parallel calls per cloud model")
     ap.add_argument("--label", default="", help="free-text tag stored with the run")
+    ap.add_argument("--limit", type=int, help="first N questions only; a smoke test, not saved to results.jsonl")
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.WARNING)
+    specs = (["server"] if args.generate else []) + args.llm
+    for spec in specs + ([args.judge] if args.judge else []):
+        if spec != "server":
+            build_eval_llm(spec)   # fail on a bad spec or missing key before indexing anything
     with tempfile.TemporaryDirectory(prefix="ohara-eval-") as tmp:
         work = Path(tmp)
         datasets = []
@@ -232,7 +336,10 @@ def main() -> None:
         if args.dataset in ("emanual", "all"):
             datasets.append(load_emanual(work))
         for ds in datasets:
-            print_summary(run_dataset(ds, args.generate, args.label, work))
+            if args.limit:
+                ds.questions = ds.questions[:args.limit]
+            print_summary(run_dataset(ds, specs, args.judge, args.label, work, args.workers,
+                                      smoke=bool(args.limit)))
 
 
 if __name__ == "__main__":

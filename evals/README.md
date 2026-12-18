@@ -18,8 +18,8 @@ Two complementary evaluation layers that together answer: *is the system working
 
 ```bash
 python -m evals.run_eval                                  # both datasets, retrieval only
-python -m evals.run_eval --dataset personal_in --generate # also run the LLM, score answers
 python -m evals.run_eval --label small-chunks             # tag a run
+python -m evals.run_eval --dataset personal_in --limit 3 --llm ollama:llama3.2:3b  # smoke test, not saved
 python -m evals.show_results                              # compare runs
 ```
 
@@ -59,7 +59,38 @@ scored at document level only. See `datasets/personal_in/README.md`.
 | `answer_hit@512/1024/2048` | The answer ends within the first N context tokens (bge tokenizer) |
 | `context_tokens_p50/p95` | Size of what the LLM has to read; drives latency on small machines |
 | `retrieval_ms_p50/p95` | Embed + search + rerank time per question |
-| `answer_accuracy`, `answer_s_p50/p95` | With `--generate`: the LLM answer contains the gold answer; time per answer |
+
+### Answer quality across models (`--llm`, `--judge`)
+
+Retrieval runs once per question; then every `--llm` model answers from the **same
+context** with the same prompts, so differences come from the model alone. A fixed
+`--judge` model grades each answer against the dataset's reference answer.
+
+```bash
+python -m evals.run_eval --dataset personal_in \
+    --llm ollama:llama3.2:3b \
+    --llm openrouter:qwen/qwen3.5-9b \
+    --llm openrouter:anthropic/claude-haiku-5.5 \
+    --llm openrouter:anthropic/claude-opus-5.5 \
+    --judge openrouter:anthropic/claude-opus-5.5
+```
+
+Specs are `<provider>:<model>` with providers `ollama`, `openrouter` (`OPENROUTER_API_KEY`),
+`openai`, and `compat:<model>@<base_url>` for any OpenAI-compatible server; `--generate`
+adds the server's configured LLM. See `llms.py`. Cloud models are used **only to measure**:
+the frontier model is the quality ceiling that local models are compared against.
+`emanual` answers are paragraphs, so it is only generated with a `--judge`.
+
+| Metric | Meaning |
+|---|---|
+| `judge_score` | Mean judge grade: correct 1, partial 0.5, incorrect / no answer 0 |
+| `correct`, `partial`, `incorrect`, `no_answer` | Share of judged answers per verdict |
+| `needle_accuracy` | The answer contains the exact gold value (personal_in only; no judge needed) |
+| `answer_s_p50/p95` | Seconds per answer; cloud latency includes the network, so compare local with local |
+
+The judge sees the question, the reference and the answer, not the context: it grades
+correctness, not faithfulness. Its model is stored with every run; a judge may favour its
+own family, so a cross-check with a judge from another vendor is cheap.
 
 ---
 

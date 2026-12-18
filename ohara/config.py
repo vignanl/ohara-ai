@@ -28,6 +28,7 @@ class OharaConfig:
 
     anthropic_api_key: str = ""
     openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
 
     chroma_persist_dir: str = "./data/chroma"
     sqlite_path: str = "./data/ohara.db"
@@ -60,6 +61,7 @@ class OharaConfig:
             ollama_base_url=os.getenv("OHARA_OLLAMA_BASE_URL", "http://localhost:11434"),
             anthropic_api_key=os.getenv("OHARA_ANTHROPIC_API_KEY", ""),
             openai_api_key=os.getenv("OHARA_OPENAI_API_KEY", ""),
+            openai_base_url=os.getenv("OHARA_OPENAI_BASE_URL", "https://api.openai.com/v1"),
             chroma_persist_dir=os.getenv("OHARA_CHROMA_DIR", "./data/chroma"),
             sqlite_path=os.getenv("OHARA_SQLITE_PATH", "./data/ohara.db"),
             chunk_size=int(os.getenv("OHARA_CHUNK_SIZE", "512")),

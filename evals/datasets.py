@@ -22,6 +22,7 @@ class Question:
     group: str              # reporting slice: "s10", "tv", "insurance", ...
     weak: bool = False      # answer too short to locate; scored at document level only
     ambiguous: bool = False # several indexed documents could answer it (see dataset README)
+    reference: str = ""     # full reference answer, for the LLM judge
 
 
 @dataclass
@@ -45,6 +46,7 @@ def load_personal_in() -> Dataset:
             group=q["source_doc"].split("_")[0],
             weak=is_weak(q["needles"]),
             ambiguous=q.get("ambiguous", False),
+            reference=q["answer"],
         ))
     return Dataset("personal_in", root / "documents", questions)
 
@@ -91,6 +93,7 @@ def load_emanual(work_dir: Path, data_dir: Path = DEFAULT_EMANUAL_DIR) -> Datase
             if gold is None:
                 excluded.append({"id": qid, "reason": "answer text not found in any manual section"})
                 continue
-            questions.append(Question(qid, row["question"], [needle], gold, group))
+            questions.append(Question(qid, row["question"], [needle], gold, group,
+                                      reference=row["answer"].strip()))
 
     return Dataset("emanual", docs_dir, questions, excluded)

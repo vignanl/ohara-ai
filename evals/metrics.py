@@ -129,10 +129,29 @@ def aggregate(rows: list[dict]) -> dict:
         "retrieval_ms_p50": percentile([r["retrieval_ms"] for r in rows], 50),
         "retrieval_ms_p95": percentile([r["retrieval_ms"] for r in rows], 95),
     }
-    generated = [r for r in rows if r.get("answer_correct") is not None]
-    if generated:
-        out["answer_accuracy"] = _rate(r["answer_correct"] for r in generated)
-        out["answer_s_p50"] = percentile([r["answer_s"] for r in generated], 50)
-        out["answer_s_p95"] = percentile([r["answer_s"] for r in generated], 95)
     return {k: (round(v, 1) if isinstance(v, float) and k.endswith(("_p50", "_p95")) else v)
+            for k, v in out.items()}
+
+
+JUDGE_SCORE = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0, "no_answer": 0.0}
+
+
+def aggregate_generation(rows: list[dict], spec: str) -> dict:
+    """Answer quality of one model over rows whose row["gen"][spec] was filled by run_eval."""
+    gens = [r["gen"][spec] for r in rows if spec in r.get("gen", {})]
+    ok = [g for g in gens if not g.get("error")]
+    judged = [g for g in ok if g.get("verdict") in JUDGE_SCORE]
+    needled = [g for g in ok if g.get("needle_hit") is not None]
+    out = {
+        "n": len(gens),
+        "errors": len(gens) - len(ok),
+        "n_judged": len(judged),
+        "judge_score": round(sum(JUDGE_SCORE[g["verdict"]] for g in judged) / len(judged), 3)
+        if judged else None,
+        **{v: _rate(g["verdict"] == v for g in judged) for v in JUDGE_SCORE},
+        "needle_accuracy": _rate(g["needle_hit"] for g in needled),
+        "answer_s_p50": percentile([g["answer_s"] for g in ok], 50),
+        "answer_s_p95": percentile([g["answer_s"] for g in ok], 95),
+    }
+    return {k: (round(v, 2) if isinstance(v, float) and k.endswith(("_p50", "_p95")) else v)
             for k, v in out.items()}

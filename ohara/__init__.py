@@ -29,7 +29,9 @@ def build_llm(config: OharaConfig):
         return AnthropicLLM(api_key=config.anthropic_api_key, model=config.llm_model)
     elif config.llm_provider == "openai":
         from ohara.llm.openai import OpenAILLM
-        return OpenAILLM(api_key=config.openai_api_key, model=config.llm_model)
+        return OpenAILLM(
+            api_key=config.openai_api_key, model=config.llm_model, base_url=config.openai_base_url
+        )
     raise ValueError(f"Unknown LLM provider: {config.llm_provider}")
 
 
