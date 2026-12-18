@@ -1,103 +1,97 @@
 #!/usr/bin/env python3
 """
-Show all saved retrieval eval results as a comparison table.
+Show saved eval runs from evals/results.jsonl.
 
-Usage:
-    python evals/show_results.py              # all results
-    python evals/show_results.py --last 5     # most recent 5 runs
-    python evals/show_results.py --system ohara
+    python -m evals.show_results                 # all runs
+    python -m evals.show_results --last 5
+    python -m evals.show_results --dataset personal_in
+
+Harness v2 runs (evals/run_eval.py) go through the real ingest and query pipeline.
+Harness v1 runs (May 2026, eval_retrieval.py / eval_khoj.py) used a standalone chunker
+and dropped questions whose answer crossed a chunk boundary. They are listed separately
+and are not comparable with v2 numbers.
 """
-
 import argparse
 import json
 from pathlib import Path
 
 RESULTS_LOG = Path(__file__).parent / "results.jsonl"
 
-# Runs logged before the rename recorded system "mimamsa"; treat them as "ohara" when filtering.
-_SYSTEM_ALIASES = {"mimamsa": "ohara"}
+V2_COLS = [
+    ("doc_recall@1", "DocR@1"),
+    ("doc_recall@5", "DocR@5"),
+    ("doc_mrr", "MRR"),
+    ("answer_hit@1024", "Ans@1k"),
+    ("answer_hit@2048", "Ans@2k"),
+    ("context_tokens_p50", "CtxTok"),
+    ("retrieval_ms_p50", "Ret ms"),
+    ("answer_accuracy", "AnsAcc"),
+    ("answer_s_p50", "Ans s"),
+]
 
 
-def load_results(system_filter: str | None = None) -> list[dict]:
+def load() -> list[dict]:
     if not RESULTS_LOG.exists():
         return []
-    rows = []
-    with open(RESULTS_LOG) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            r = json.loads(line)
-            system = _SYSTEM_ALIASES.get(r.get("system", ""), r.get("system", ""))
-            if system_filter and system != system_filter:
-                continue
-            rows.append(r)
-    return rows
+    return [json.loads(line) for line in open(RESULTS_LOG) if line.strip()]
 
 
-def fmt(v: float) -> str:
-    return f"{v:.2f}"
+def _fmt(v) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, float):
+        return f"{v:.0f}" if v >= 10 else f"{v:.2f}"
+    return str(v)
 
 
-def print_table(rows: list[dict]) -> None:
-    if not rows:
-        print("No results found.")
-        return
-
-    header = (
-        f"{'#':<3}  {'Timestamp':<20}  {'System':<10}  {'Run':<22}  "
-        f"{'R@5':>5}  {'P@5':>5}  {'MRR':>5}  "
-        f"{'S10 R@5':>7}  {'TV R@5':>6}  {'N':>4}"
-    )
-    sep = "-" * len(header)
-    print(sep)
-    print(header)
-    print(sep)
-
-    for i, r in enumerate(rows, 1):
-        o   = r.get("overall", {})
-        s10 = r.get("s10", {})
-        tv  = r.get("tv",  {})
-        print(
-            f"{i:<3}  {r.get('timestamp',''):<20}  "
-            f"{r.get('system',''):<10}  {r.get('run_label',''):<22}  "
-            f"{fmt(o.get('recall_5',0)):>5}  "
-            f"{fmt(o.get('precision_5',0)):>5}  "
-            f"{fmt(o.get('mrr',0)):>5}  "
-            f"{fmt(s10.get('recall_5',0)):>7}  "
-            f"{fmt(tv.get('recall_5',0)):>6}  "
-            f"{r.get('n_eval',0):>4}"
-        )
-
-    print(sep)
-    print(f"\nTotal runs: {len(rows)}  |  Log: {RESULTS_LOG}")
-
-    # Best run per system
-    by_system: dict[str, dict] = {}
+def print_v2(rows: list[dict]) -> None:
+    head = f"{'when':<11} {'dataset':<12} {'label':<16} {'commit':<14} {'machine':<14} {'slice':<11} {'n':>3}"
+    head += "".join(f"{short:>8}" for _, short in V2_COLS)
+    print(head)
+    print("-" * len(head))
     for r in rows:
-        sys = r.get("system", "")
-        if sys not in by_system or r["overall"].get("mrr", 0) > by_system[sys]["overall"].get("mrr", 0):
-            by_system[sys] = r
+        m = r.get("machine", {})
+        machine = m.get("local_gpu") or f"{m.get('cpu', '')} {m.get('ram_gb', '')}GB"
+        commit = r.get("git_commit", "") + ("+dirty" if r.get("git_dirty") else "")
+        slices = [("overall", r["overall"])]
+        if "unambiguous" in r:
+            slices.append(("unambig.", r["unambiguous"]))
+        for i, (name, s) in enumerate(slices):
+            lead = (f"{r['timestamp'][:10]:<11} {r['dataset']:<12} {r.get('run_label', '')[:16]:<16} "
+                    f"{commit:<14} {machine[:14]:<14}") if i == 0 else " " * 71
+            print(f"{lead} {name:<11} {s['n']:>3}" + "".join(f"{_fmt(s.get(k)):>8}" for k, _ in V2_COLS))
+    print("\nDocR = gold document in the context at rank 1 / within 5; Ans@1k = answer within the first"
+          "\n1024 context tokens; CtxTok = median context tokens; AnsAcc = LLM answer contains the gold answer.")
 
-    print("\nBest MRR per system:")
-    for sys, r in sorted(by_system.items()):
-        o = r["overall"]
-        print(
-            f"  {sys:<10} {r['run_label']:<22} "
-            f"R@5={fmt(o['recall_5'])}  MRR={fmt(o['mrr'])}  ({r['timestamp']})"
-        )
+
+def print_v1(rows: list[dict]) -> None:
+    print("\nHarness v1 (May 2026, standalone chunker; not comparable with the table above):")
+    for r in rows:
+        o = r.get("overall", {})
+        print(f"  {r.get('timestamp', '')[:10]}  {r.get('system', ''):<8} {r.get('run_label', ''):<20} "
+              f"R@5={o.get('recall_5', 0):.2f} MRR={o.get('mrr', 0):.2f}  "
+              f"(n={r.get('n_eval')}, {r.get('excluded')} excluded)")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--last",   type=int,  default=None, help="Show only the N most recent runs")
-    parser.add_argument("--system", type=str,  default=None, help="Filter by system name (ohara / khoj)")
-    args = parser.parse_args()
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--last", type=int, help="only the N most recent v2 runs")
+    ap.add_argument("--dataset", help="personal_in | emanual")
+    args = ap.parse_args()
 
-    rows = load_results(system_filter=args.system)
+    rows = load()
+    v2 = [r for r in rows if r.get("harness", 1) >= 2]
+    v1 = [r for r in rows if r.get("harness", 1) < 2]
+    if args.dataset:
+        v2 = [r for r in v2 if r["dataset"] == args.dataset]
     if args.last:
-        rows = rows[-args.last:]
-    print_table(rows)
+        v2 = v2[-args.last:]
+    if v2:
+        print_v2(v2)
+    else:
+        print("No harness v2 runs yet: python -m evals.run_eval")
+    if v1 and not args.dataset:
+        print_v1(v1)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,8 @@ def build_llm(config: OharaConfig):
 def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
     embedder = build_embedder(config)
     store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
-    reranker = CrossEncoderReranker()
+    device = None if config.reranker_device == "auto" else config.reranker_device
+    reranker = CrossEncoderReranker(device=device)
     retrieval = RetrievalPipeline(
         embedder=embedder,
         store=store,

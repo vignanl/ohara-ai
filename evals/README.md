@@ -9,7 +9,57 @@ Two complementary evaluation layers that together answer: *is the system working
 | Layer | What it tests | When to run |
 |---|---|---|
 | **End-to-end RAG evals** (`test_rag_eval.py`) | Does the full pipeline (retrieve + generate) answer questions correctly from a fixture document? | On every code change (`pytest`) |
-| **Retrieval quality evals** (`eval_retrieval.py`, `eval_khoj.py`) | How well does the retriever surface the right chunks from a real-world benchmark corpus? | Before/after changes to chunking, embedding, or reranking |
+| **Retrieval quality harness** (`run_eval.py`) | Indexes a dataset with the real ingest pipeline and scores what the real query path would hand the LLM | Before/after changes to chunking, embedding, reranking or routing |
+| Legacy retrieval evals (`eval_retrieval.py`, `eval_khoj.py`) | May 2026 harness: standalone chunker, kept for the Khoj comparison | Historical only |
+
+---
+
+## Retrieval Quality Harness (`run_eval.py`)
+
+```bash
+python -m evals.run_eval                                  # both datasets, retrieval only
+python -m evals.run_eval --dataset personal_in --generate # also run the LLM, score answers
+python -m evals.run_eval --label small-chunks             # tag a run
+python -m evals.show_results                              # compare runs
+```
+
+It uses the normal `OHARA_*` settings, so pointing `OHARA_OLLAMA_BASE_URL` at another
+machine measures that machine. Every run appends a summary to `results.jsonl` (git
+commit, dirty flag, config, machine) and writes per-question detail to `runs/`
+(git-ignored), including which chunks reached the context and their scores.
+
+### What it does differently from the May harness
+
+- **Real pipeline.** Documents go through the converters, enrichment and `TieredChunker`;
+  questions go through `QueryPipeline.retrieve_context`, the same routing, reranking and
+  score thresholds the API uses.
+- **Chunk-size-fair scoring.** Instead of "does the top chunk contain the answer" (which
+  rewards whole-document chunks), it measures how far into the context the answer ends:
+  `answer_hit@1024` means the answer is within the first 1024 tokens the LLM would read.
+- **No silent exclusions.** Every question counts; any exclusion is listed with a reason.
+
+### Datasets
+
+| Dataset | Documents | Questions | Gold |
+|---|---|---|---|
+| `personal_in` (in repo) | 8 synthetic Indian personal documents: health policies, ITRs, electricity bills, a bank statement (PDF, XLSX) | 57 | Source document + exact answer string |
+| `emanual` (download) | Samsung Galaxy S10 + Smart TV manuals, one file per section | 100 (9 excluded: answer text not in any section) | Section containing the answer |
+
+`personal_in` marks 21 questions as **ambiguous** ("this policy" with two policies
+indexed) and reports an `unambiguous` slice; answers shorter than 5 letters/digits are
+scored at document level only. See `datasets/personal_in/README.md`.
+
+### Metrics
+
+| Metric | Meaning |
+|---|---|
+| `doc_recall@1`, `doc_recall@5`, `doc_mrr` | Rank of the first chunk from the gold document in the final context |
+| `doc_recall@20_vector` | Gold document among the 20 vector candidates, before reranking |
+| `answer_in_context` | The answer appears anywhere in the context |
+| `answer_hit@512/1024/2048` | The answer ends within the first N context tokens (bge tokenizer) |
+| `context_tokens_p50/p95` | Size of what the LLM has to read; drives latency on small machines |
+| `retrieval_ms_p50/p95` | Embed + search + rerank time per question |
+| `answer_accuracy`, `answer_s_p50/p95` | With `--generate`: the LLM answer contains the gold answer; time per answer |
 
 ---
 
@@ -98,7 +148,7 @@ eval_data/
 
 ---
 
-## Ohara Retrieval Eval (`eval_retrieval.py`)
+## Legacy: Ohara Retrieval Eval (`eval_retrieval.py`, May 2026)
 
 ### What it measures
 

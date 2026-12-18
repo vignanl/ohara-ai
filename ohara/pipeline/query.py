@@ -62,28 +62,30 @@ class QueryPipeline:
         self.code_gen = code_gen
         self.sandbox_timeout = sandbox_timeout
 
+    def retrieve_context(self, question: str) -> tuple[QueryType, list[RankedChunk]]:
+        """
+        Router 1 + retrieval: the chunks that will be put in front of the LLM, in prompt order.
+        Shared by query() and the eval harness, so evals measure exactly what users get.
+        """
+        query_type = classify(question)
+        if query_type == "conversational":
+            return query_type, []
+        strategy = STRATEGIES[query_type]
+        ranked = self.retrieval.retrieve(
+            question,
+            top_k=strategy["top_k_rerank"],
+            top_k_retrieve=strategy["top_k_retrieve"],
+        )
+        relevant_chunks = [c for c in ranked if c.vector_score >= strategy["vector_threshold"]]
+        if query_type == "summary":
+            relevant_chunks.sort(key=lambda c: c.chunk.metadata.get("chunk_index", 0))
+        return query_type, relevant_chunks
+
     def query(self, question: str, conversation_id: str = "default") -> QueryResult:
         start = time.monotonic()
 
         # Router 1: retrieval strategy
-        query_type = classify(question)
-
-        if query_type == "conversational":
-            relevant_chunks: list[RankedChunk] = []
-        else:
-            strategy = STRATEGIES[query_type]
-            ranked = self.retrieval.retrieve(
-                question,
-                top_k=strategy["top_k_rerank"],
-                top_k_retrieve=strategy["top_k_retrieve"],
-            )
-            relevant_chunks = [
-                c for c in ranked if c.vector_score >= strategy["vector_threshold"]
-            ]
-            if query_type == "summary":
-                relevant_chunks.sort(
-                    key=lambda c: c.chunk.metadata.get("chunk_index", 0)
-                )
+        query_type, relevant_chunks = self.retrieve_context(question)
 
         # Router 2: synthesis strategy
         synthesis_type: SynthesisType = classify_synthesis(question)

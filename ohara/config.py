@@ -38,6 +38,8 @@ class OharaConfig:
     tier1_token_threshold: int = 2000   # prose tokens < this → T1 (whole-doc chunk)
     tier2_token_threshold: int = 8000   # prose tokens < this → T2 (page-level chunks)
 
+    reranker_device: str = "cpu"        # cpu | mps | cuda | auto
+
     top_k_retrieve: int = 20
     top_k_rerank: int = 10
 
@@ -64,6 +66,7 @@ class OharaConfig:
             chunk_overlap=int(os.getenv("OHARA_CHUNK_OVERLAP", "64")),
             tier1_token_threshold=int(os.getenv("OHARA_TIER1_TOKENS", "2000")),
             tier2_token_threshold=int(os.getenv("OHARA_TIER2_TOKENS", "8000")),
+            reranker_device=os.getenv("OHARA_RERANKER_DEVICE", "cpu"),
             top_k_retrieve=int(os.getenv("OHARA_TOP_K_RETRIEVE", "20")),
             top_k_rerank=int(os.getenv("OHARA_TOP_K_RERANK", "5")),
             server_host=os.getenv("OHARA_SERVER_HOST", "0.0.0.0"),
