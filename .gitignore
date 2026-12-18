@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+
+# Local data (vector store, SQLite DB)
+data/
+
+# Secrets
+.env
+
+# macOS
+.DS_Store

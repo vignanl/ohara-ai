@@ -1,0 +1,65 @@
+APEX HEALTH INSURANCE — MEMBER POLICY SUMMARY
+Policy Number: AX-2024-88743
+Policyholder: Alex Jordan
+Effective Date: January 1, 2024
+
+PREMIUM AND DEDUCTIBLE
+Monthly Premium: $340
+Annual Deductible: $1,500 per calendar year
+Out-of-Pocket Maximum: $6,000 per calendar year
+
+COVERED BENEFITS
+
+Emergency Room
+Emergency room visits are covered after the deductible is met. A co-pay of $250 applies
+per visit. If admitted to the hospital following an ER visit, the co-pay is waived.
+
+Primary Care
+Primary care physician visits require a $30 co-pay. The deductible does not apply to
+primary care visits. Members may see any in-network primary care physician without a referral.
+
+Specialist Visits
+Specialist visits are covered after the deductible is met. A co-pay of $60 applies per visit.
+A referral from a primary care physician is required for specialist visits.
+
+Prescription Drugs
+Tier 1 (generic): $15 per 30-day supply
+Tier 2 (preferred brand): $50 per 30-day supply
+Tier 3 (non-preferred brand): $90 per 30-day supply
+Mail-order pharmacy provides a 90-day supply at 2.5x the standard co-pay.
+
+Mental Health and Substance Use
+Therapy visits: $30 co-pay, up to 30 sessions per calendar year.
+Inpatient mental health treatment: covered after deductible, limited to 30 days per year.
+
+Preventive Care
+Annual physical examinations are fully covered with no co-pay and no deductible requirement.
+Mammograms, colonoscopies, and recommended vaccinations are covered at 100%.
+
+EXCLUSIONS
+The following services are not covered under this policy:
+- Cosmetic surgery or procedures not medically necessary
+- Experimental treatments not approved by the FDA
+- Dental care (a separate dental policy is required)
+- Vision care (a separate vision policy is required)
+- Long-term care or custodial care
+
+CLAIMS AND APPEALS
+Claims must be submitted within 90 days of the date of service. Late claims may be denied.
+To file a claim, contact Apex Health at:
+  Email: claims@apexhealth.example
+  Phone: 1-800-555-0190
+  Hours: Monday to Friday, 8 AM – 6 PM EST
+
+Appeals must be filed within 180 days of receiving a claim denial. Members have the right
+to an independent external review if the internal appeal is denied.
+
+NETWORK
+This policy covers in-network providers only, except in emergencies. Out-of-network care
+in non-emergency situations is not covered. Members can search for in-network providers
+at network.apexhealth.example.
+
+RENEWAL
+This policy renews automatically on January 1, 2025. Premium adjustment notices are sent
+60 days before the renewal date. Members may switch plans during the open enrollment
+period: November 1 to December 15, 2024.
