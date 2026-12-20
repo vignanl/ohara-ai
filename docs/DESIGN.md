@@ -1,6 +1,6 @@
 # Ohara: design and architecture
 
-Status: 2026-12-18, commit `5fcbd66`. The code is the source of truth. Where this file and
+Status: 2026-12-20. The code is the source of truth. Where this file and
 the code disagree, the code wins and this file should be fixed. Sections marked
 **Proposed** are not built.
 
@@ -281,7 +281,7 @@ has two parts, and different levers close each:
 | `personal_in` | 8 synthetic Indian household documents (policies, ITRs, bills, a bank statement) | 57, of which 21 are ambiguous (no name, two documents of the kind) and reported separately |
 | `emanual` | Samsung S10 and Smart TV manuals, one file per section (706) | 91 (9 excluded, reason recorded) |
 
-### Baselines (8 GB M1, bge-reranker-base; reproduced exactly at commit 5fcbd66)
+### Baselines (8 GB M1, bge-reranker-base; reproduced exactly at commit 28f7151)
 
 | | personal_in | personal_in, unambiguous | EManual S10 | EManual TV |
 |---|---|---|---|---|
@@ -292,7 +292,7 @@ has two parts, and different levers close each:
 | Median context tokens | 3,444 | 5,001 | 511 | 916 |
 | Retrieval time, median | 3.3 s | 3.3 s | 1.9 s | 2.9 s |
 
-### Reranker sweep (commit 5fcbd66, 8 GB M1, CPU)
+### Reranker sweep (commit 28f7151, 8 GB M1, CPU)
 
 | | none (vector order) | bge-reranker-base, 512 tokens | bge-reranker-v2-m3, 1,024 tokens |
 |---|---|---|---|
@@ -319,6 +319,10 @@ What it shows:
 
 All runs after the first were recorded as "dirty" because each run appends to the tracked
 results log; no code changed between them. The harness now ignores that file.
+
+The runs in this section used the personal documents before they were stamped "SYNTHETIC
+(NOT REAL)" on every page. History was rewritten on 2026-12-20 to stamp them, so these runs
+were recorded under earlier commit ids (noted in each `results.jsonl` record).
 
 ## 10. Hardware tiers
 
