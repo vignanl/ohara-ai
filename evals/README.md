@@ -116,7 +116,7 @@ Regression guard for the full pipeline. Catches breakage in routing, retrieval, 
 
 ```bash
 # Requires Ollama running with nomic-embed-text and llama3.2:3b pulled
-cd ohara
+cd ohara-ai
 pytest evals/ -v -m integration
 ```
 
@@ -201,7 +201,7 @@ ollama pull nomic-embed-text
 ### Running
 
 ```bash
-cd ohara
+cd ohara-ai
 python evals/eval_retrieval.py
 ```
 
@@ -250,7 +250,7 @@ Health check: `curl http://localhost:42110/api/health` → `{"email": "default@e
 ### Running
 
 ```bash
-cd ohara
+cd ohara-ai
 
 # First run: ingest corpus + eval (~5 min)
 python evals/eval_khoj.py

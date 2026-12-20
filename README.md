@@ -112,8 +112,8 @@ Ollama is required for the default (fully local) setup. You can swap to OpenAI o
 
 ```bash
 # 1. Clone
-git clone https://github.com/vignanl/ohara.git
-cd ohara
+git clone https://github.com/vignanl/ohara-ai.git
+cd ohara-ai
 
 # 2. Create virtual environment and install
 python -m venv .venv

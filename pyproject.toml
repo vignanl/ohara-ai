@@ -27,8 +27,8 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/vignanl/ohara"
-Design = "https://github.com/vignanl/ohara/blob/main/docs/DESIGN.md"
+Repository = "https://github.com/vignanl/ohara-ai"
+Design = "https://github.com/vignanl/ohara-ai/blob/main/docs/DESIGN.md"
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=0.25.0"]
