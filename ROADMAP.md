@@ -1,3 +1,7 @@
+> **Superseded (2026-12-18).** The numbers and plans below date from May 2026 and were measured
+> with a standalone chunker, not the shipping pipeline. The current roadmap, measurements and
+> design reasoning are in [docs/DESIGN.md](docs/DESIGN.md).
+
 # Ohara Roadmap
 
 Incremental plan for improving retrieval quality, expanding capabilities, and hardening the system for real use.

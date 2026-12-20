@@ -1,0 +1,357 @@
+# Ohara: design and architecture
+
+Status: 2026-12-18, commit `5fcbd66`. The code is the source of truth. Where this file and
+the code disagree, the code wins and this file should be fixed. Sections marked
+**Proposed** are not built.
+
+---
+
+## 1. What Ohara is for
+
+Ohara answers questions about a person's own documents, on their own machine, with
+citations to the passages it used.
+
+**Whose documents.** One person or a family. The documents are the ones a household
+keeps: insurance policies, tax returns, electricity and phone bills, bank statements,
+payslips, receipts, warranties, product manuals, notes. Formats: PDF, XLSX, CSV, DOCX,
+PPTX, EPUB, HTML, TXT and Markdown.
+
+**How documents arrive.** They already live in folders on the user's machine (Downloads,
+a scans folder, a synced cloud folder). Ohara does not ask the user to upload anything.
+It watches the folders it is given and keeps its index in step with them: new files are
+indexed, edited files re-indexed, moved files re-pointed, deleted files removed.
+
+**What people ask.**
+
+| Kind | Example | What a good answer needs |
+|---|---|---|
+| Exact lookup | "What is the policy number of Suresh's health insurance?" | One value, exactly as written, from the right document |
+| Explanation | "Does my policy cover pre-existing diseases, and after how long?" | A clause or two, read in context |
+| Summary | "Summarise my HDFC policy" | The whole document, in order |
+| Aggregation | "How much did I spend on electricity in the last 6 months?" | Numbers from several bills or table rows, computed, not guessed |
+| Conversation | "Thanks", "what can you do?" | No retrieval |
+
+**Constraints that shape every decision.**
+
+- **Private by default.** Documents, embeddings and answers stay on the machine. Cloud
+  models are opt-in and are used by the project only to measure quality (section 9).
+- **Ordinary hardware.** The baseline is an 8 GB laptop. Defaults must work there; bigger
+  machines (16 GB, a 24 GB GPU box) get better settings, not a different product.
+- **Most personal documents are short.** A bill is one page, a tax return two or three.
+  Long documents (policies with terms and conditions, manuals, statements for a full
+  year) are the minority, but they exist and are where the hard questions are.
+
+## 2. Principles
+
+1. **Quality comes from the pipeline, not from a bigger model.** Most users will run a
+   small or medium local model. The aim is to bring that model's answers as close as
+   possible to a frontier model's, using conversion, chunking, retrieval, reranking,
+   context assembly and deterministic computation.
+2. **Measure before and after.** Every change to the pipeline is judged by the eval harness
+   (section 9). Every number in the README or an article comes from a run recorded in
+   `evals/results.jsonl`.
+3. **Simple, embedded storage.** No servers to run besides Ollama: ChromaDB and SQLite are
+   files on disk.
+4. **Configured by environment variables.** Providers, models and thresholds are `OHARA_*`
+   settings, so the same code runs on a laptop or a GPU box.
+
+## 3. Architecture overview
+
+```
+ Folders on disk ──► FolderSync ──► IngestionPipeline ─────────────────────────────┐
+ (OHARA_DOCS_DIRS)    new/edited/     Converter → Enrichment → TieredChunker        │
+                      moved/deleted   → Embedder (Ollama nomic-embed-text)          │
+                                                                                    ▼
+                                                        ChromaDB (chunks + vectors)
+                                                        SQLite   (one row per document,
+                                                                  conversation memory)
+                                                                                    │
+ REST API (FastAPI) ──► QueryPipeline ◄─────────────────────────────────────────────┘
+ /api/query            Router 1: lookup | summary | conversational
+ /api/documents        Retrieve: vector search → cross-encoder rerank → threshold
+ /api/sync             Router 2: extractive | descriptive | aggregative
+ /api/ingest           Answer: LLM prompt, or pandas code-gen for tables
+```
+
+| Component | Built | Default |
+|---|---|---|
+| Server | FastAPI, `ohara-server` | port 8042 |
+| Document ID | sha256 of file content (deduplicates copies) | |
+| Converters | own converters to "hybrid Markdown" with ```` ```ohara-table ```` JSON fences | |
+| Embedder | Ollama or OpenAI | `nomic-embed-text` |
+| Vector store | ChromaDB, persistent | `./data/chroma` |
+| Document index | SQLite sidecar | `./data/ohara.db` |
+| Reranker | sentence-transformers cross-encoder, or none | `BAAI/bge-reranker-base`, CPU |
+| LLM | Ollama, Anthropic, or any OpenAI-compatible server | `llama3.2:3b` |
+| Memory | SQLite conversation history | last 6 messages |
+
+## 4. Ingest
+
+**Folder sync** (`ohara/sync.py`). At startup and every `OHARA_SYNC_INTERVAL` seconds:
+
+| Change on disk | What Ohara does |
+|---|---|
+| New file | Ingest |
+| Edited file | Ingest the new content, remove the old version |
+| Moved or renamed | Same sha256: update the stored path only, no re-embedding |
+| Deleted | Remove chunks from ChromaDB first, then the SQLite record |
+
+Size and mtime decide whether a file must be re-read. A missing folder (unmounted drive)
+keeps its documents. Unreadable files are not treated as deleted. Hidden files and Office
+lock files are ignored. One write lock serialises all writers (sync, `/api/ingest`).
+
+**Pipeline** (`ohara/pipeline/ingest.py`):
+
+1. **Convert** each file to hybrid Markdown: prose as Markdown, tables as JSON in
+   `ohara-table` fences, one `HybridPage` per PDF page or spreadsheet sheet.
+2. **Enrich**: document category (payslip, invoice, contract, report, receipt, form,
+   other), first date, key phrases. Stored on the SQLite record.
+3. **Chunk** with the size-aware strategy (section 5).
+4. **Embed** each chunk's prose, with table fences stripped.
+5. **Store** chunk text (tables included) and vectors in ChromaDB; the document record in
+   SQLite.
+
+## 5. Chunking: the size-aware (hybrid) strategy
+
+This is the central design decision.
+
+### Why
+
+Splitting a short document into small chunks loses the context that makes a fact
+meaningful. On a bill or a tax form, a value is only useful together with its label, the
+account holder's name and the period it covers, and those are often far apart on the page.
+A small chunk that holds "Rs. 33,571" but not "total premium including GST" or "Suresh
+Pillai" can be retrieved and still be useless, or be confused with the same field in
+another person's document. Retrieving the right set of fragments is hard and lossy.
+
+Most personal documents are short enough to read whole. So: **do not chunk small
+documents; give the LLM the whole document. Chunk only documents too long to read whole,
+and split them along their own structure (pages, headings), never through a table.**
+
+### As built (`ohara/chunker/tiered.py`)
+
+| Tier | Rule | Chunks |
+|---|---|---|
+| T1 | under 2,000 prose words | the whole document as one chunk |
+| T2 | under 8,000 prose words | one chunk per page or sheet |
+| T3 | 8,000 prose words or more | split on headings; long prose split further (recursive, 512 words, 64 overlap); every table is its own chunk |
+
+"Prose words" are whitespace-separated words with table fences removed
+(`HybridDocument.prose_token_count`). The thresholds are `OHARA_TIER1_TOKENS` and
+`OHARA_TIER2_TOKENS` (named "tokens", counted in words).
+
+What this does to the evaluation documents (`evals/datasets/personal_in`):
+
+| Document | Prose words | Tier | Tokens in its chunk(s) |
+|---|---|---|---|
+| Electricity bills (2) | 77 to 78 | T1 | ~900 each |
+| Tax returns ITR-1/2/3 | 210 to 225 | T1 | 1,300 to 1,500 |
+| Bank statement (XLSX, 3 sheets) | **16** | **T1** | **4,387** |
+| Health policies (2, 14 pages) | ~3,440 | T2 | 14 pages of 140 to 1,070 |
+
+### What the evals found (2026-12-18)
+
+The strategy is right about what the LLM should read. The implementation has four
+problems at the **search** step, all measured:
+
+1. **Size ignores tables.** The bank statement has 16 prose words and 4,387 tokens of
+   table JSON, so it is "small" and becomes one chunk. A year of transactions would too.
+2. **The embedding ignores tables.** Chunks are embedded with fences stripped, so the bank
+   statement's vector describes 16 words. Its transactions are invisible to vector search.
+3. **The reranker reads 512 tokens.** `bge-reranker-base` truncates each chunk at 512
+   tokens, so it judges a 4,387-token document by its first eighth. On the personal set,
+   the gold document is among the 20 vector candidates for 97% of questions but in the
+   final top 5 for only 88%. The bank statement is first for 38% of its questions.
+4. **One vector per long chunk dilutes it.** The ITR-2 never reaches the top 20 for an
+   80D deduction question: the deduction is one line in a 1,450-token chunk.
+
+And one cost at the **read** step: the median context is 3,444 tokens on the personal set
+(712 on the manuals). On the 8 GB M1, `llama3.2:3b` reads prompts at about 175 tokens per
+second, so that is about 20 seconds before the first word of the answer.
+
+### Proposed: search small, read whole
+
+Keep the rule for what the LLM reads; change what is searched.
+
+- **Search units**: small pieces of every document (a few hundred tokens: a section, a
+  page part, a group of table rows), each embedded *with* its table content and each
+  pointing to its parent (document, page or section).
+- **Read units**: when a search unit wins, the LLM receives its parent. A small document
+  is still read whole (the T1 rule above); a long document contributes the page or
+  section around the hit.
+- **Size in tokens, tables included**, so a long statement is treated as long.
+- **A context budget per machine** (tokens), so a laptop is not handed 7,000 tokens.
+  Small documents fit whole; several candidate documents are ranked and cut at the budget.
+
+This keeps the principle of reading small documents whole and fixes problems 1 to 4: the
+reranker and the embedder only ever see short pieces, so neither truncation nor dilution
+applies. It is a hypothesis until the harness shows it beats the baseline in section 9.
+
+## 6. Query
+
+**Router 1, retrieval strategy** (`ohara/pipeline/router.py`, keyword rules):
+
+| Type | Retrieval | Example |
+|---|---|---|
+| lookup | vector top 20 → rerank → top 5, vector score ≥ 0.45 | "What is my monthly premium?" |
+| summary | vector top 100 → rerank → up to 100, score ≥ 0.35, restored to document order | "Summarise this policy" |
+| conversational (≤ 2 words or a greeting) | none | "Thanks!" |
+
+**Router 2, answer strategy** (`ohara/router/query_router.py`):
+
+| Type | Path | Example |
+|---|---|---|
+| aggregative | LLM writes pandas code over the table fences, run in a subprocess sandbox; falls back to prose on failure | "How much did I spend on electricity?" |
+| descriptive | structured summary prompt | "Explain the exclusions" |
+| extractive | exact-extraction prompt | "When does the warranty expire?" |
+
+The prompt asks the LLM to answer from the context, name the source document, and say
+"I could not find this in your documents" otherwise.
+
+**Known issue.** The aggregative rule is keyword-based ("how much", "total", "top"...),
+so plain lookups like "What is the total premium paid including GST?" can take the
+code-gen path and return a computed but wrong number. Seen in a smoke run on 2026-12-18.
+
+## 7. Storage
+
+ChromaDB holds chunk text, metadata and vectors. SQLite holds one row per document
+(path, sha256, size, mtime, tier, category, date, key phrases) and conversation history.
+Deletes go vectors first, then the SQLite row, under the write lock; a crash between the
+two leaves a document row without chunks, which the next sync removes.
+
+**LanceDB (v0.2).** One embedded store for text, metadata and vectors would make deletes
+atomic, add built-in BM25 hybrid search and versioned tables. It will be added behind the
+store interface and adopted only if the harness shows it is better. Not part of v0.1.
+
+## 8. Interfaces
+
+- **Now:** REST API (`/api/query`, `/api/documents`, `/api/sync`, `/api/ingest`,
+  `/api/health`), OpenAPI docs at `/docs`.
+- **v0.1, planned:** an OpenAI-compatible endpoint (`/v1/models`, `/v1/chat/completions`
+  with streaming and numbered citations) so **Open WebUI** is the chat UI, including on
+  phones. Open WebUI sends the whole conversation, so Ohara will rewrite follow-up
+  questions into standalone ones before retrieval.
+- **v0.2:** an MCP server (`search_documents`, `get_document`) for MCP clients.
+
+There is no upload path. Documents enter through the synced folders only.
+
+## 9. Quality strategy and evaluation
+
+### The gap to close
+
+For any question, compare a local model's answer with a frontier model's. The difference
+has two parts, and different levers close each:
+
+- **Retrieval gap**: the frontier model with Ohara's retrieved context vs the frontier
+  model given the right document directly. Closed by conversion, chunking, search,
+  reranking and context assembly.
+- **Model gap**: a local model vs the frontier model on the *same* context. Partly model
+  size, but small models suffer most from long, noisy context, so a tight context narrows
+  it; extracting key fields at ingest and computing over tables with code removes
+  reasoning the small model would otherwise have to do.
+
+### Levers, in the order the evidence points to
+
+1. Search small, read whole (section 5).
+2. Hybrid search: BM25 next to vectors, for exact terms (policy numbers, short manual
+   questions like "Sharpness"; 27% of TV-manual questions never reach the vector top 20).
+3. Routing fixes: send only real aggregations to code-gen.
+4. Converter fixes: form-like spreadsheets currently become verbose JSON with empty cells.
+5. Query rewriting for follow-up questions.
+6. A larger reranker on machines that can afford it (section 10).
+
+### Harness (`evals/run_eval.py`, harness v2)
+
+- Indexes each dataset with the real ingest pipeline into throwaway stores and asks each
+  question through `QueryPipeline.retrieve_context`, the same path the API uses.
+- **Retrieval metrics**: rank of the gold document in the context (`doc_recall@1/@5`,
+  MRR), gold document among the 20 vector candidates, whether the answer text lies within
+  the first 512/1,024/2,048 context tokens, context size, retrieval time.
+- **Answer metrics** (`--llm`, repeatable): each question is retrieved once and every
+  model answers from the same context. A frontier model (`--judge`) grades each answer as
+  correct, partial, incorrect or no answer against the reference; an exact-value check
+  runs beside it.
+- **Model ladder**: local small (8 GB), local medium (16 GB), local GPU-class (24 GB),
+  cheap closed models, and frontier models as the ceiling. Cloud models are reached
+  through OpenRouter for measurement only, on the synthetic and public datasets, never on
+  real documents.
+
+| Dataset | Documents | Questions |
+|---|---|---|
+| `personal_in` | 8 synthetic Indian household documents (policies, ITRs, bills, a bank statement) | 57, of which 21 are ambiguous (no name, two documents of the kind) and reported separately |
+| `emanual` | Samsung S10 and Smart TV manuals, one file per section (706) | 91 (9 excluded, reason recorded) |
+
+### Baselines (8 GB M1, bge-reranker-base; reproduced exactly at commit 5fcbd66)
+
+| | personal_in | personal_in, unambiguous | EManual S10 | EManual TV |
+|---|---|---|---|---|
+| Gold document first | 0.72 | 0.86 | 0.78 | 0.34 |
+| Gold document in top 5 | 0.88 | 0.89 | 0.86 | 0.61 |
+| Gold document in vector top 20 | 0.97 | 0.97 | 0.88 | 0.73 |
+| Answer within first 1,024 context tokens | 0.75 | 0.77 | 0.86 | 0.61 |
+| Median context tokens | 3,444 | 5,001 | 511 | 916 |
+| Retrieval time, median | 3.3 s | 3.3 s | 1.9 s | 2.9 s |
+
+### Reranker sweep (commit 5fcbd66, 8 GB M1, CPU)
+
+| | none (vector order) | bge-reranker-base, 512 tokens | bge-reranker-v2-m3, 1,024 tokens |
+|---|---|---|---|
+| personal_in: gold document first | 0.72 | 0.72 | **0.91** |
+| personal_in: in top 5 | 0.90 | 0.88 | **0.96** |
+| personal_in unambiguous: first | 0.83 | 0.86 | **0.97** |
+| bank statement: first | 0.63 | 0.38 | 0.88 |
+| EManual: gold section first | 0.48 | 0.58 | 0.59 |
+| EManual TV: first | 0.29 | 0.34 | 0.34 |
+| personal_in median context tokens | 3,049 | 3,444 | 6,287 |
+| Retrieval time, median (personal / EManual) | 0.05 s / 0.05 s | 3.1 s / 3.7 s | **59 s / 14 s** |
+
+What it shows:
+
+- On personal documents the 512-token reranker is no better than no reranker, and worse
+  on the bank statement (0.38 vs 0.63): it judges long chunks by their first 512 tokens.
+- A reranker that reads 1,024 tokens lifts the first-place rate from 0.72 to 0.91. So the
+  loss is truncation, as diagnosed in section 5.
+- It costs a minute per question on an 8 GB laptop, and the context doubles. Not usable as
+  a default. The proposed fix is to make chunks short enough that a small reranker reads
+  them whole.
+- On the manuals, where sections are already short (median 107 tokens), the bigger
+  reranker adds nothing (0.58 vs 0.59). The TV gap is a search problem: hybrid BM25.
+
+All runs after the first were recorded as "dirty" because each run appends to the tracked
+results log; no code changed between them. The harness now ignores that file.
+
+## 10. Hardware tiers
+
+| Machine | LLM | Reranker | Notes |
+|---|---|---|---|
+| 8 GB laptop (measured: M1) | 3B class, e.g. `llama3.2:3b` | `bge-reranker-base` on CPU, 3 s per query | Prompt reading ~175 tokens/s, so context size dominates latency. A reranker on the Apple GPU ran out of memory beside Ollama. Larger rerankers are too slow: in the sweep `bge-reranker-v2-m3` at 1,024 tokens took a median 59 s per personal-document question and 14 s per manual question; a probe of `Qwen3-Reranker-0.6B` took 62 s for 20 candidates (under heavy swap). |
+| 16 GB (estimated, not measured) | 7 to 9B at Q4 | a larger reranker fits in memory and can use the GPU | Speed depends on chunk length: short search units keep reranking around a second. |
+| 24 GB GPU box (planned: RTX 3090 Ti, Linux, Ollama on the LAN) | 20 to 35B class | any | Point `OHARA_OLLAMA_BASE_URL` at it. |
+
+## 11. Roadmap
+
+**v0.1** (public repo, one-command setup, real numbers):
+1. Chunking and context changes from section 5, measured against the baselines.
+2. OpenAI-compatible endpoint with citations; Open WebUI as the UI.
+3. Follow-up question rewriting.
+4. Docker Compose: Ohara, Ollama, Open WebUI.
+5. README with measured numbers for each hardware tier.
+
+**v0.2:** LanceDB backend behind the store interface, benchmarked against Chroma + SQLite,
+and the article on it; hybrid BM25 if not done earlier; MCP server; Nextcloud (WebDAV) as
+a document source.
+
+**Later:** routing between local and cloud models with a privacy gate ("Log Pose"),
+domain agents (warranties first).
+
+## 12. Where earlier documents differ from the code
+
+| Earlier document says | Code does |
+|---|---|
+| ms-marco cross-encoder (handoff) | `BAAI/bge-reranker-base`, configurable |
+| Multi-turn query reformulation (handoff) | not built; planned for v0.1 |
+| Docling for conversion (handoff) | own converters |
+| PWA frontend (`mimamsa_spec.md`) | removed; Open WebUI planned |
+| R@5 0.67 (`ROADMAP.md`, May 2026) | measured with a standalone chunker, not the shipping pipeline; superseded by section 9 |
+| "bge-reranker-large is sub-second on M1" (`ROADMAP.md`) | a 568M reranker (`bge-reranker-v2-m3`) took 14 to 59 s per question on the 8 GB M1 |
+| Chunk sizes in characters (`ROADMAP.md`) | in words |

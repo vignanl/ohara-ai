@@ -53,6 +53,12 @@ def _git(*args: str) -> str:
         return ""
 
 
+def _code_dirty() -> bool:
+    """Uncommitted changes, ignoring the results log that every run appends to."""
+    out = _git("status", "--porcelain", "--", ".", ":(exclude)evals/results.jsonl")
+    return bool(out)
+
+
 def _machine() -> dict:
     ram_gb = None
     try:
@@ -238,7 +244,7 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
         "dataset": ds.name,
         "run_label": label,
         "git_commit": _git("rev-parse", "--short", "HEAD"),
-        "git_dirty": bool(_git("status", "--porcelain")),
+        "git_dirty": _code_dirty(),
         "machine": _machine(),
         "config": {
             k: v for k, v in dataclasses.asdict(config).items()

@@ -10,6 +10,9 @@ Ohara is a local-first document intelligence system built on a Retrieval-Augment
 
 ## Architecture
 
+Design decisions, the use case behind them, measured results and the roadmap are in
+[docs/DESIGN.md](docs/DESIGN.md).
+
 ```
                          ┌──────────────┐
                          │   REST API   │
