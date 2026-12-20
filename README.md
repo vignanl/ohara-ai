@@ -2,6 +2,10 @@
 
 **Ask anything about your files.**
 
+> **Status: in progress toward v0.1.** Folder sync, ingestion, retrieval and the REST API
+> work today; the OpenAI-compatible endpoint (for Open WebUI) and Docker Compose setup are
+> next. Measured results and design reasoning: [docs/DESIGN.md](docs/DESIGN.md).
+
 _Formerly named Mimamsa._
 
 Ohara is a local-first document intelligence system built on a Retrieval-Augmented Generation (RAG) pipeline. Point it at the folders where your PDFs, spreadsheets and other documents already live; Ohara keeps them indexed as files are added, edited, moved or deleted. Then ask questions in plain English — it retrieves the relevant context and generates a grounded answer. Everything runs on your machine; no data leaves unless you configure a cloud LLM.
@@ -307,45 +311,46 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch (191 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (226 tests).
 
 ---
 
 ## Retrieval Benchmarks
 
-Ohara is evaluated against the **EManual benchmark** — 73 QA pairs from Samsung device manuals. This is a realistic proxy for personal document RAG: structured prose, domain-specific vocabulary, short factual questions.
+Measured with the harness in `evals/`, which indexes each dataset through the real ingest
+pipeline and asks every question through the same query path as the API. Machine: 8 GB
+Apple M1, CPU reranking. Every number below is a run recorded in `evals/results.jsonl`;
+accuracy was identical across repeated runs, latency ranges over them (the laptop was swapping).
 
-**Results as of 2026-05-18:**
+| Dataset | Questions | Gold document first | Gold document in top 5 | Median context (tokens) | Retrieval time (median) |
+|---|---|---|---|---|---|
+| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | 0.72 | 0.88 | 3,444 | 3.1 to 3.3 s |
+| EManual: Samsung S10 manual | 50 | 0.78 | 0.86 | 511 | 1.9 to 2.4 s |
+| EManual: Samsung Smart TV manual | 41 | 0.34 | 0.61 | 916 | 2.9 to 7.0 s |
 
-| System | Config | R@5 | P@5 | MRR | S10 R@5 | TV R@5 |
-|---|---|---|---|---|---|---|
-| Ohara | no-reranker | 0.59 | 0.12 | 0.42 | 0.72 | 0.42 |
-| Ohara | bge-reranker-base | **0.67** | 0.13 | **0.56** | **0.82** | 0.48 |
-| Khoj | vector-only | 0.67 | 0.15 | 0.57 | 0.78 | **0.55** |
+What these show, and what is being changed because of them (details in
+[docs/DESIGN.md](docs/DESIGN.md)):
 
-- Ohara with reranker **ties Khoj** on overall Recall@5 (0.67)
-- Ohara **wins on structured content** (S10 manuals: 0.82 vs 0.78)
-- Khoj wins on shorter, informal content (TV remote: 0.55 vs 0.48)
-
-**Thresholds:** broken < 0.65 | acceptable 0.65–0.79 | solid 0.80+
+- The default reranker reads only 512 tokens per chunk, so on whole-document chunks it is
+  no better than vector order. A reranker reading 1,024 tokens lifts "gold document first"
+  on personal documents from 0.72 to 0.91, but takes about a minute per question on an
+  8 GB laptop. Next step: shorter search units, with whole small documents still given to
+  the LLM.
+- Short keyword questions on the TV manual miss in vector search; hybrid keyword (BM25)
+  search is planned.
 
 ### Running evals yourself
 
 ```bash
-# One-time: download benchmark data
-bash evals/download_eval_data.sh
-
-# Ohara retrieval eval (~30 min, requires Ollama)
-python evals/eval_retrieval.py
-
-# Khoj comparison eval (requires Khoj running via Docker — see evals/README.md)
-python evals/eval_khoj.py
-
-# View all results
-python evals/show_results.py
+bash evals/download_eval_data.sh            # one-time: EManual data
+python -m evals.run_eval                    # both datasets, retrieval only
+python -m evals.run_eval --dataset personal_in --llm ollama:llama3.2:3b \
+    --judge openrouter:<frontier-model>     # answer quality, graded by a judge model
+python -m evals.show_results                # compare runs
 ```
 
-See [evals/README.md](evals/README.md) for the full eval guide, Docker setup instructions, and metric definitions.
+See [evals/README.md](evals/README.md) for datasets, metrics and the earlier (May 2026)
+comparison with Khoj, which used a different harness and is not comparable.
 
 ---
 
@@ -369,7 +374,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (191 tests, no external dependencies)
+├── tests/                # Unit tests (226 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py
