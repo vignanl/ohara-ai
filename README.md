@@ -324,7 +324,7 @@ accuracy was identical across repeated runs, latency ranges over them (the lapto
 
 | Dataset | Questions | Gold document first | Gold document in top 5 | Median context (tokens) | Retrieval time (median) |
 |---|---|---|---|---|---|
-| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | 0.72 | 0.88 | 3,444 | 3.1 to 3.3 s |
+| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | 0.72 | 0.88 | 3,974 | 3.7 s |
 | EManual: Samsung S10 manual | 50 | 0.78 | 0.86 | 511 | 1.9 to 2.4 s |
 | EManual: Samsung Smart TV manual | 41 | 0.34 | 0.61 | 916 | 2.9 to 7.0 s |
 

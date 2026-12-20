@@ -322,7 +322,9 @@ results log; no code changed between them. The harness now ignores that file.
 
 The runs in this section used the personal documents before they were stamped "SYNTHETIC
 (NOT REAL)" on every page. History was rewritten on 2026-12-20 to stamp them, so these runs
-were recorded under earlier commit ids (noted in each `results.jsonl` record).
+were recorded under earlier commit ids (noted in each `results.jsonl` record). A rerun on the
+stamped documents (commit e12587d) gives the same overall accuracy (0.72 first, 0.88 in the
+top 5); the stamp text raises the median context from 3,444 to 3,974 tokens.
 
 ## 10. Hardware tiers
 
