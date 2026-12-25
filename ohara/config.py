@@ -39,10 +39,10 @@ class OharaConfig:
     tier1_token_threshold: int = 2000   # prose tokens < this → T1 (whole-doc chunk)
     tier2_token_threshold: int = 8000   # prose tokens < this → T2 (page-level chunks)
 
-    # How documents are split. "tiered": the chunk that is searched is the chunk the LLM
-    # reads (T1/T2/T3 above). "small2big": search small units, read their parent
-    # (docs/DESIGN.md, section 5). Changing it needs a re-index.
-    chunking_mode: Literal["tiered", "small2big"] = "tiered"
+    # How documents are split. "small2big" (default): search small units, read their
+    # parent (docs/DESIGN.md, section 5). "tiered": the chunk that is searched is the chunk
+    # the LLM reads (T1/T2/T3 above). Changing it needs a re-index.
+    chunking_mode: Literal["tiered", "small2big"] = "small2big"
     read_whole_tokens: int = 3000       # small2big: documents up to this are read whole
     max_read_tokens: int = 2000         # small2big: longest page or section read as one unit
     search_unit_words: int = 120        # small2big: size of a search unit
@@ -79,7 +79,7 @@ class OharaConfig:
             chunk_overlap=int(os.getenv("OHARA_CHUNK_OVERLAP", "64")),
             tier1_token_threshold=int(os.getenv("OHARA_TIER1_TOKENS", "2000")),
             tier2_token_threshold=int(os.getenv("OHARA_TIER2_TOKENS", "8000")),
-            chunking_mode=os.getenv("OHARA_CHUNKING", "tiered"),
+            chunking_mode=os.getenv("OHARA_CHUNKING", "small2big"),
             read_whole_tokens=int(os.getenv("OHARA_READ_WHOLE_TOKENS", "3000")),
             max_read_tokens=int(os.getenv("OHARA_MAX_READ_TOKENS", "2000")),
             search_unit_words=int(os.getenv("OHARA_SEARCH_UNIT_WORDS", "120")),

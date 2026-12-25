@@ -1,6 +1,6 @@
 # Ohara: design and architecture
 
-Status: 2026-12-20. The code is the source of truth. Where this file and
+Status: 2026-12-25. The code is the source of truth. Where this file and
 the code disagree, the code wins and this file should be fixed. Sections marked
 **Proposed** are not built.
 
@@ -59,16 +59,16 @@ indexed, edited files re-indexed, moved files re-pointed, deleted files removed.
 
 ```
  Folders on disk ──► FolderSync ──► IngestionPipeline ─────────────────────────────┐
- (OHARA_DOCS_DIRS)    new/edited/     Converter → Enrichment → TieredChunker        │
+ (OHARA_DOCS_DIRS)    new/edited/     Converter → Enrichment → SmallToBigSplitter   │
                       moved/deleted   → Embedder (Ollama nomic-embed-text)          │
                                                                                     ▼
-                                                        ChromaDB (chunks + vectors)
-                                                        SQLite   (one row per document,
-                                                                  conversation memory)
+                                                        ChromaDB (search units + vectors)
+                                                        SQLite   (read units, one row per
+                                                                  document, conversation memory)
                                                                                     │
  REST API (FastAPI) ──► QueryPipeline ◄─────────────────────────────────────────────┘
  /api/query            Router 1: lookup | summary | conversational
- /api/documents        Retrieve: vector search → cross-encoder rerank → threshold
+ /api/documents        Retrieve: search units → rerank → their read units, to a budget
  /api/sync             Router 2: extractive | descriptive | aggregative
  /api/ingest           Answer: LLM prompt, or pandas code-gen for tables
 ```
@@ -80,7 +80,8 @@ indexed, edited files re-indexed, moved files re-pointed, deleted files removed.
 | Converters | own converters to "hybrid Markdown" with ```` ```ohara-table ```` JSON fences | |
 | Embedder | Ollama or OpenAI | `nomic-embed-text` |
 | Vector store | ChromaDB, persistent | `./data/chroma` |
-| Document index | SQLite sidecar | `./data/ohara.db` |
+| Chunking | search small, read whole (`small2big`), or `tiered` | `small2big` |
+| Document index, read units | SQLite sidecar | `./data/ohara.db` |
 | Reranker | sentence-transformers cross-encoder, or none | `BAAI/bge-reranker-base`, CPU |
 | LLM | Ollama, Anthropic, or any OpenAI-compatible server | `llama3.2:3b` |
 | Memory | SQLite conversation history | last 6 messages |
@@ -128,7 +129,7 @@ Most personal documents are short enough to read whole. So: **do not chunk small
 documents; give the LLM the whole document. Chunk only documents too long to read whole,
 and split them along their own structure (pages, headings), never through a table.**
 
-### As built (`ohara/chunker/tiered.py`)
+### First version: tiered chunks (`ohara/chunker/tiered.py`, `OHARA_CHUNKING=tiered`)
 
 | Tier | Rule | Chunks |
 |---|---|---|
@@ -149,9 +150,9 @@ What this does to the evaluation documents (`evals/datasets/personal_in`):
 | Bank statement (XLSX, 3 sheets) | **16** | **T1** | **4,387** |
 | Health policies (2, 14 pages) | ~3,440 | T2 | 14 pages of 140 to 1,070 |
 
-### What the evals found (2026-12-18)
+### What the evals found in the tiered version (2026-12-18)
 
-The strategy is right about what the LLM should read. The implementation has four
+The strategy is right about what the LLM should read. The tiered implementation has four
 problems at the **search** step, all measured:
 
 1. **Size ignores tables.** The bank statement has 16 prose words and 4,387 tokens of
@@ -169,23 +170,60 @@ And one cost at the **read** step: the median context is 3,444 tokens on the per
 (712 on the manuals). On the 8 GB M1, `llama3.2:3b` reads prompts at about 175 tokens per
 second, so that is about 20 seconds before the first word of the answer.
 
-### Proposed: search small, read whole
+### As built: search small, read whole (`ohara/chunker/small2big.py`, default since 2026-12-25)
 
-Keep the rule for what the LLM reads; change what is searched.
+Keep the rule for what the LLM reads; change what is searched. Each document is split twice.
 
-- **Search units**: small pieces of every document (a few hundred tokens: a section, a
-  page part, a group of table rows), each embedded *with* its table content and each
-  pointing to its parent (document, page or section).
-- **Read units**: when a search unit wins, the LLM receives its parent. A small document
-  is still read whole (the T1 rule above); a long document contributes the page or
-  section around the hit.
-- **Size in tokens, tables included**, so a long statement is treated as long.
-- **A context budget per machine** (tokens), so a laptop is not handed 7,000 tokens.
-  Small documents fit whole; several candidate documents are ranked and cut at the budget.
+- **Read units** (what the LLM reads, stored in SQLite, table `read_units`): the whole
+  document if it is up to `OHARA_READ_WHOLE_TOKENS` (3,000); otherwise one unit per page or
+  sheet, and a page over `OHARA_MAX_READ_TOKENS` (2,000) is split on headings, then into
+  prose pieces. Tables are never split. A tiny leftover (a heading, a line above a table)
+  joins its neighbour.
+- **Search units** (what is embedded and reranked, stored in ChromaDB): pieces of about
+  `OHARA_SEARCH_UNIT_WORDS` (120) words cut from each read unit. Table rows are written out
+  as `header: value; ...` lines, so transactions are searchable. Each unit starts with a
+  label (`Document: <file> | Page 3` or `| Sheet: Transactions`) and points to its read
+  unit by `parent_id`.
+- **Sizes are estimated tokens with tables included** (3 characters per token, on the
+  pessimistic side), so the bank workbook (about 4,000 estimated tokens) is read one sheet
+  at a time instead of whole.
+- **Query**: the top 30 search units (100 for summaries) are reranked, filtered by the same
+  vector-score thresholds as before, and replaced by their read units: each unit once, in
+  the order of its best search unit, up to 5 units and `OHARA_CONTEXT_BUDGET` (4,000)
+  estimated tokens. A unit that does not fit is skipped so a smaller one can still fit;
+  the first is always kept. Summaries are put back in document order.
+- **Consistency**: ingest writes read units before vectors; folder sync deletes both with
+  the document. Read units do not store the file path; it comes from the search unit, which
+  sync updates when a file moves.
 
-This keeps the principle of reading small documents whole and fixes problems 1 to 4: the
-reranker and the embedder only ever see short pieces, so neither truncation nor dilution
-applies. It is a hypothesis until the harness shows it beats the baseline in section 9.
+What it does to the evaluation documents: bills and tax returns are one read unit each
+(5 to 8 search units); the bank workbook is 4 read units (its 2,700-token transactions sheet
+whole) and 10 search units; each 14-page policy is 14 read units and 44 search units.
+
+**Measured** (commit aefec74, same embedder and reranker as the tiered baseline):
+
+| | tiered | small2big |
+|---|---|---|
+| personal_in: gold document first | 0.72 | **0.86** |
+| personal_in: in top 5 | 0.88 | **0.98** |
+| personal_in unambiguous: first | 0.86 | **0.94** |
+| bank statement: first | 0.38 | **0.88** |
+| EManual: gold section first / top 5 | 0.58 / 0.75 | 0.59 / **0.79** |
+| EManual TV: first / top 5 | 0.34 / 0.61 | 0.34 / 0.63 |
+| personal_in median context tokens | 3,974 | 3,832 |
+| EManual median context tokens | 712 | 976 |
+| Retrieval time, median (personal / EManual) | 3.7 s / 3.7 s | 2.7 s / 1.7 s |
+
+So the small reranker now reads every search unit whole, and it does about as well as the
+1,024-token reranker did on tiered chunks (0.91 first) at a twentieth of the time. Of the
+8 personal questions that miss first place, 6 are ambiguous ("this policy", with two
+near-identical policies) and the gold document is second. The other two: a March bill
+outranked by the March bank statement, and "the amount paid towards Star Health" where the
+bank row never reaches the top 30 because the policy pages match the words better. That is
+an exact-term problem, for hybrid BM25.
+
+Not yet measured: answer quality (the model ladder), and the read-whole and budget
+thresholds, which were set by reasoning, not tuned.
 
 ## 6. Query
 
@@ -252,7 +290,7 @@ has two parts, and different levers close each:
 
 ### Levers, in the order the evidence points to
 
-1. Search small, read whole (section 5).
+1. Search small, read whole (section 5). Built; personal_in first-place 0.72 → 0.86.
 2. Hybrid search: BM25 next to vectors, for exact terms (policy numbers, short manual
    questions like "Sharpness"; 27% of TV-manual questions never reach the vector top 20).
 3. Routing fixes: send only real aggregations to code-gen.
@@ -281,7 +319,9 @@ has two parts, and different levers close each:
 | `personal_in` | 8 synthetic Indian household documents (policies, ITRs, bills, a bank statement) | 57, of which 21 are ambiguous (no name, two documents of the kind) and reported separately |
 | `emanual` | Samsung S10 and Smart TV manuals, one file per section (706) | 91 (9 excluded, reason recorded) |
 
-### Baselines (8 GB M1, bge-reranker-base; reproduced exactly at commit 28f7151)
+### Baselines, tiered chunking (8 GB M1, bge-reranker-base; reproduced exactly at commit 28f7151)
+
+The current default is measured in section 5.
 
 | | personal_in | personal_in, unambiguous | EManual S10 | EManual TV |
 |---|---|---|---|---|
@@ -312,8 +352,8 @@ What it shows:
 - A reranker that reads 1,024 tokens lifts the first-place rate from 0.72 to 0.91. So the
   loss is truncation, as diagnosed in section 5.
 - It costs a minute per question on an 8 GB laptop, and the context doubles. Not usable as
-  a default. The proposed fix is to make chunks short enough that a small reranker reads
-  them whole.
+  a default. The fix was to make search units short enough that a small reranker reads
+  them whole: search small, read whole (section 5) reaches 0.86 at 2.7 s.
 - On the manuals, where sections are already short (median 107 tokens), the bigger
   reranker adds nothing (0.58 vs 0.59). The TV gap is a search problem: hybrid BM25.
 
@@ -337,7 +377,8 @@ top 5); the stamp text raises the median context from 3,444 to 3,974 tokens.
 ## 11. Roadmap
 
 **v0.1** (public repo, one-command setup, real numbers):
-1. Chunking and context changes from section 5, measured against the baselines.
+1. ~~Chunking and context changes from section 5~~ done (search small, read whole); next:
+   hybrid BM25, embedder and reranker comparison on the new search units.
 2. OpenAI-compatible endpoint with citations; Open WebUI as the UI.
 3. Follow-up question rewriting.
 4. Docker Compose: Ohara, Ollama, Open WebUI.

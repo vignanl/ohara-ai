@@ -65,12 +65,11 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 
 1. **Converter** — converts each file format to a canonical hybrid Markdown with ```` ```ohara-table ```` fences for tabular data
 2. **EnrichmentPipeline** — classifies the document (`payslip`, `invoice`, `contract`, `report`, `receipt`, `form`, `other`), extracts the first date, and extracts key phrases
-3. **TieredChunker** — assigns a tier based on document size and chunks accordingly:
-   - **T1** (< 2 000 prose tokens) — whole document as one chunk
-   - **T2** (< 8 000 prose tokens) — one chunk per page / sheet
-   - **T3** (≥ 8 000 prose tokens) — heading-boundary splits; tables are always atomic chunks
-4. Embeddings use prose-only text (fences stripped); full text with table JSON is stored in ChromaDB
-5. **SQLiteDocIndex** — writes a per-document sidecar record (tier, has_tables, page_count, category, doc_date, key_phrases) for fast SQL-based filtering without scanning ChromaDB
+3. **Search small, read whole** (`OHARA_CHUNKING=small2big`, the default) — each document is split twice:
+   - **Read units**, what the LLM reads: the whole document if it is up to 3,000 tokens (tables included), otherwise one unit per page or sheet; a page still over 2,000 tokens is split on headings. Tables are never split. Stored in SQLite.
+   - **Search units**, what is embedded and reranked: pieces of about 120 words cut from each read unit, with table rows written out as `header: value` text and a file and page label. Stored in ChromaDB, each pointing to its read unit.
+   - The older **tiered** mode (`OHARA_CHUNKING=tiered`) searches and reads the same chunk: whole document under 2,000 prose words, one chunk per page under 8,000, heading splits above.
+4. **SQLiteDocIndex** — writes a per-document sidecar record (tier, has_tables, page_count, category, doc_date, key_phrases) for fast SQL-based filtering without scanning ChromaDB
 
 ### Query pipeline
 
@@ -78,8 +77,8 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 
 | Type | Strategy | Examples |
 |---|---|---|
-| `lookup` | HNSW top-20 → rerank → top-5, strict threshold | "What is my monthly premium?" |
-| `summary` | HNSW top-100 → restore doc order → LLM | "Summarize this policy" |
+| `lookup` | top-30 search units → rerank → their read units, up to 5 and 4,000 tokens | "What is my monthly premium?" |
+| `summary` | top-100 search units → rerank → read units within the budget, in document order | "Summarize this policy" |
 | `conversational` | No retrieval | "Thanks!", "Hello" |
 
 **Router 2 — synthesis path:**
@@ -162,7 +161,12 @@ OHARA_OPENAI_API_KEY=
 OHARA_CHUNK_SIZE=512
 OHARA_CHUNK_OVERLAP=64
 
-# Tier thresholds (prose tokens)
+# Chunking mode: small2big (default) or tiered; changing it needs a re-index
+OHARA_CHUNKING=small2big
+OHARA_READ_WHOLE_TOKENS=3000   # documents up to this are read whole
+OHARA_CONTEXT_BUDGET=4000      # most tokens of document text per answer
+
+# Tier thresholds (tiered mode only, counted in prose words)
 OHARA_TIER1_TOKENS=2000
 OHARA_TIER2_TOKENS=8000
 
@@ -311,7 +315,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (226 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (232 tests).
 
 ---
 
@@ -322,22 +326,30 @@ pipeline and asks every question through the same query path as the API. Machine
 Apple M1, CPU reranking. Every number below is a run recorded in `evals/results.jsonl`;
 accuracy was identical across repeated runs, latency ranges over them (the laptop was swapping).
 
-| Dataset | Questions | Gold document first | Gold document in top 5 | Median context (tokens) | Retrieval time (median) |
-|---|---|---|---|---|---|
-| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | 0.72 | 0.88 | 3,974 | 3.7 s |
-| EManual: Samsung S10 manual | 50 | 0.78 | 0.86 | 511 | 1.9 to 2.4 s |
-| EManual: Samsung Smart TV manual | 41 | 0.34 | 0.61 | 916 | 2.9 to 7.0 s |
+| Dataset | Questions | Chunking | Gold document first | Gold document in top 5 | Median context (tokens) | Retrieval time (median) |
+|---|---|---|---|---|---|---|
+| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | tiered | 0.72 | 0.88 | 3,974 | 3.7 s |
+| | | **small2big** | **0.86** | **0.98** | 3,832 | 2.7 s |
+| EManual: Samsung S10 manual | 50 | tiered | 0.78 | 0.86 | 511 | 1.9 to 2.4 s |
+| | | **small2big** | **0.80** | **0.92** | 730 | 1.7 s |
+| EManual: Samsung Smart TV manual | 41 | tiered | 0.34 | 0.61 | 916 | 2.9 to 7.0 s |
+| | | **small2big** | 0.34 | **0.63** | 1,434 | 1.8 s |
 
-What these show, and what is being changed because of them (details in
-[docs/DESIGN.md](docs/DESIGN.md)):
+Both modes use the same embedder (nomic-embed-text) and reranker (bge-reranker-base, 512
+tokens). Tiered runs: commit 28f7151 (manuals) and e12587d (personal); small2big runs:
+commit aefec74. On the personal set, small2big lifts the bank statement from 0.38 to 0.88
+"first", and 0.94 of the unambiguous questions find the gold document first.
 
-- The default reranker reads only 512 tokens per chunk, so on whole-document chunks it is
-  no better than vector order. A reranker reading 1,024 tokens lifts "gold document first"
-  on personal documents from 0.72 to 0.91, but takes about a minute per question on an
-  8 GB laptop. Next step: shorter search units, with whole small documents still given to
-  the LLM.
-- Short keyword questions on the TV manual miss in vector search; hybrid keyword (BM25)
-  search is planned.
+What these show (details in [docs/DESIGN.md](docs/DESIGN.md)):
+
+- Searching small pieces fixes what the tiered mode got wrong: the reranker read only the
+  first 512 tokens of a whole-document chunk, and table rows were not embedded at all.
+  small2big reaches about what a 1,024-token reranker did on tiered chunks (0.91 first)
+  without its minute per question.
+- Most remaining personal misses are the two near-identical health policies, where "this
+  policy" does not say which. The others need exact keyword matching (a bank row naming
+  "Star Health"); hybrid keyword (BM25) search is planned. Short keyword questions on the
+  TV manual miss for the same reason.
 
 ### Running evals yourself
 
@@ -374,7 +386,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (226 tests, no external dependencies)
+├── tests/                # Unit tests (232 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py
