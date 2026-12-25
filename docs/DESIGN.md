@@ -296,7 +296,7 @@ has two parts, and different levers close each:
 3. Routing fixes: send only real aggregations to code-gen.
 4. Converter fixes: form-like spreadsheets currently become verbose JSON with empty cells.
 5. Query rewriting for follow-up questions.
-6. A larger reranker on machines that can afford it (section 10).
+6. A larger reranker. Measured on small2big search units and not worth it so far (below).
 
 ### Harness (`evals/run_eval.py`, harness v2)
 
@@ -386,8 +386,34 @@ prefixes it was trained with (`OHARA_EMBEDDER_PROMPTS=true`).
 - Adding nomic's prefixes makes no clear difference (2 found, 3 lost in the top 20).
 - Turning the score cut-off off changed nothing for nomic without prefixes.
 
-The default stays nomic-embed-text until the reranker comparison, which decides whether
-Qwen3's extra hits can be used.
+The default stays nomic-embed-text: the reranker comparison below shows that a larger
+reranker does not turn Qwen3's extra finds into better final results.
+
+### Larger reranker on small search units (commit bcb3f37, 8 GB M1, CPU, 512 tokens, no score cut-off)
+
+Counts of questions; the bge-reranker-base columns are the embedder runs above.
+
+| | nomic + base (default) | nomic + v2-m3 | qwen3 + base | qwen3 + v2-m3 |
+|---|---|---|---|---|
+| personal_in: gold document first (57) | 49 | 48 | 49 | 47 |
+| personal_in: in top 5 | 56 | 55 | 56 | 55 |
+| EManual: gold section first (91) | 54 | 56 | 57 | 56 |
+| EManual: in top 5 | 72 | 74 | 73 | 73 |
+| EManual: in vector top 20 | 76 | 76 | 81 | 81 |
+| Retrieval time, median (personal / EManual) | 4.4 s / 1.7 s | 10.7 s / 6.9 s | 4.5 s / 1.7 s | 18.9 s / 8.7 s |
+
+- `bge-reranker-v2-m3` gives no measurable gain at 2 to 5 times the retrieval time.
+  Compared question by question it wins and loses about equally (EManual top 5 with nomic:
+  4 gained, 2 lost). The sets are small, so a gain of a few questions could go unseen.
+- Its large lead in the sweep above came with long tiered chunks and a 1,024-token limit.
+  With short search units the small reranker does about as well.
+- It fixes q_0041 (a bill outranked by the bank statement). Every personal question it
+  moves out of first place is an ambiguous one.
+- Qwen3 puts 5 more manual sections in the vector top 20, but with v2-m3 it ends with 73 in
+  the top 5 against nomic's 74.
+- q_0054 fails in all four: it never reaches the vector top 20, so no reranker can fix it.
+
+Defaults stay nomic-embed-text and bge-reranker-base. Next to test: hybrid BM25.
 
 ## 10. Hardware tiers
 
