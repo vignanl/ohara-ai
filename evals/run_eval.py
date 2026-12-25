@@ -107,7 +107,7 @@ def evaluate_question(q: Question, qp, count_tokens) -> tuple[dict, str, list]:
     texts = [c.chunk.text for c in ctx]
 
     # Before reranking: is the gold document anywhere in the 20 vector candidates?
-    vec = qp.retrieval.store.search(qp.retrieval.embedder.embed([q.question])[0], top_k=20)
+    vec = qp.retrieval.store.search(qp.retrieval.embedder.embed_query(q.question), top_k=20)
     vec_names = [Path(c.chunk.metadata.get("source_path", "")).name for c in vec]
 
     row = {

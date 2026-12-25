@@ -13,7 +13,10 @@ from ohara.codegen.generator import TableCodeGenerator
 def build_embedder(config: OharaConfig):
     if config.embedder_provider == "ollama":
         from ohara.embedder.ollama import OllamaEmbedder
-        return OllamaEmbedder(model=config.embedder_model, base_url=config.ollama_base_url)
+        return OllamaEmbedder(
+            model=config.embedder_model, base_url=config.ollama_base_url,
+            use_prompts=config.embedder_prompts,
+        )
     elif config.embedder_provider == "openai":
         from ohara.embedder.openai import OpenAIEmbedder
         return OpenAIEmbedder(api_key=config.openai_api_key, model=config.embedder_model)
@@ -78,6 +81,7 @@ def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
         llm=llm,
         code_gen=TableCodeGenerator(llm=llm),
         context_budget_tokens=config.context_budget_tokens,
+        vector_threshold=config.vector_threshold,
     )
 
 

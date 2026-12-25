@@ -24,7 +24,7 @@ class RetrievalPipeline:
         self.read_units = read_units   # SQLiteReadUnitStore in small2big mode, else None
 
     def retrieve(self, query: str, top_k: int | None = None, top_k_retrieve: int | None = None) -> List[RankedChunk]:
-        query_embedding = self.embedder.embed([query])[0]
+        query_embedding = self.embedder.embed_query(query)
         candidates = self.store.search(query_embedding, top_k=top_k_retrieve or self.top_k_retrieve)
         return self.reranker.rerank(query, candidates, top_k=top_k or self.top_k_rerank)
 

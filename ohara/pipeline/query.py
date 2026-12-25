@@ -62,6 +62,7 @@ class QueryPipeline:
         code_gen: Optional[TableCodeGenerator] = None,
         sandbox_timeout: int = 10,
         context_budget_tokens: int = 4000,
+        vector_threshold: float | None = None,
     ):
         self.retrieval = retrieval
         self.memory = memory
@@ -70,6 +71,10 @@ class QueryPipeline:
         self.code_gen = code_gen
         self.sandbox_timeout = sandbox_timeout
         self.context_budget_tokens = context_budget_tokens
+        self.vector_threshold = vector_threshold
+
+    def _threshold(self, strategy: dict) -> float:
+        return strategy["vector_threshold"] if self.vector_threshold is None else self.vector_threshold
 
     def retrieve_context(self, question: str) -> tuple[QueryType, list[RankedChunk]]:
         """
@@ -87,7 +92,7 @@ class QueryPipeline:
             top_k=strategy["top_k_rerank"],
             top_k_retrieve=strategy["top_k_retrieve"],
         )
-        relevant_chunks = [c for c in ranked if c.vector_score >= strategy["vector_threshold"]]
+        relevant_chunks = [c for c in ranked if c.vector_score >= self._threshold(strategy)]
         if query_type == "summary":
             relevant_chunks.sort(key=lambda c: c.chunk.metadata.get("chunk_index", 0))
         return query_type, relevant_chunks
@@ -99,7 +104,7 @@ class QueryPipeline:
             top_k=strategy["top_k_retrieve"],          # rerank every search unit found
             top_k_retrieve=strategy["top_k_retrieve"],
         )
-        hits = [c for c in ranked if c.vector_score >= strategy["vector_threshold"]]
+        hits = [c for c in ranked if c.vector_score >= self._threshold(strategy)]
         units = self.retrieval.expand(hits, strategy["top_k_rerank"], self.context_budget_tokens)
         if query_type == "summary":
             # Read in document order: each document's units together, in page order

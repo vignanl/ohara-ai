@@ -23,6 +23,12 @@ class OharaConfig:
 
     embedder_provider: Literal["ollama", "openai"] = "ollama"
     embedder_model: str = "nomic-embed-text"
+    # Add the query/document prefixes the model was trained with (ohara/embedder/ollama.py).
+    # Changing it, or the model, needs a re-index.
+    embedder_prompts: bool = False
+    # Lowest cosine similarity a search hit may have; None = per-query-type defaults, which
+    # were set for nomic-embed-text without prefixes. -1 turns the cut-off off.
+    vector_threshold: float | None = None
 
     ollama_base_url: str = "http://localhost:11434"
 
@@ -69,6 +75,10 @@ class OharaConfig:
             llm_model=os.getenv("OHARA_LLM_MODEL", "llama3.2:3b"),
             embedder_provider=os.getenv("OHARA_EMBEDDER_PROVIDER", "ollama"),
             embedder_model=os.getenv("OHARA_EMBEDDER_MODEL", "nomic-embed-text"),
+            embedder_prompts=os.getenv("OHARA_EMBEDDER_PROMPTS", "false").lower() in ("1", "true", "yes"),
+            vector_threshold=(
+                float(os.environ["OHARA_VECTOR_THRESHOLD"]) if os.getenv("OHARA_VECTOR_THRESHOLD") else None
+            ),
             ollama_base_url=os.getenv("OHARA_OLLAMA_BASE_URL", "http://localhost:11434"),
             anthropic_api_key=os.getenv("OHARA_ANTHROPIC_API_KEY", ""),
             openai_api_key=os.getenv("OHARA_OPENAI_API_KEY", ""),
