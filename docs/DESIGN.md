@@ -366,6 +366,29 @@ were recorded under earlier commit ids (noted in each `results.jsonl` record). A
 stamped documents (commit e12587d) gives the same overall accuracy (0.72 first, 0.88 in the
 top 5); the stamp text raises the median context from 3,444 to 3,974 tokens.
 
+### Embedder comparison (commit 6f59128, 8 GB M1, small2big, bge-reranker-base, no score cut-off)
+
+Counts of questions. Every model except the first row runs with the query and document
+prefixes it was trained with (`OHARA_EMBEDDER_PROMPTS=true`).
+
+| | personal_in first / top 5 (of 57) | EManual vector top 20 (of 91) | of which TV (of 41) | EManual top 5 | EManual first | EManual ingest |
+|---|---|---|---|---|---|---|
+| nomic-embed-text, no prefixes (default) | 49 / 56 | 76 | 30 | 72 | 54 | 55 s |
+| nomic-embed-text, prefixes | 49 / 56 | 75 | 27 | 73 | 55 | 57 s |
+| qwen3-embedding:0.6b | 49 / 56 | **81** | **35** | 73 | **57** | 126 s |
+| embeddinggemma | 49 / 56 | 80 | 32 | 72 | 55 | 66 s |
+
+- personal_in cannot separate them: with 8 documents, all four give the same accuracy.
+- On the manuals, Qwen3 finds the gold section for 6 questions nomic misses and loses 1.
+  That is a small sample (91 questions), so it is a lead, not proof.
+- Almost none of that gain reaches the LLM: top 5 moves from 72 to 73. The extra sections
+  are found, then ranked out of the top 5 by the reranker, which is now the limit.
+- Adding nomic's prefixes makes no clear difference (2 found, 3 lost in the top 20).
+- Turning the score cut-off off changed nothing for nomic without prefixes.
+
+The default stays nomic-embed-text until the reranker comparison, which decides whether
+Qwen3's extra hits can be used.
+
 ## 10. Hardware tiers
 
 | Machine | LLM | Reranker | Notes |
