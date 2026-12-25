@@ -166,6 +166,11 @@ class FolderSync:
             if doc_id not in on_disk:
                 self.store.delete(doc_id)
                 stats.orphans_removed += 1
+        read_units = self.ingestion.read_units
+        if read_units is not None:
+            for doc_id in read_units.list_doc_ids() - recorded:
+                if doc_id not in on_disk:
+                    read_units.delete(doc_id)
 
         stats.finished_at = datetime.now(timezone.utc)
         logger.info("Folder sync: %s", {k: v for k, v in stats.as_dict().items() if v and k != "errors"})
@@ -180,4 +185,6 @@ class FolderSync:
 
     def _delete(self, doc_id: str) -> None:
         self.store.delete(doc_id)          # vectors first: search stops returning it
+        if self.ingestion.read_units is not None:
+            self.ingestion.read_units.delete(doc_id)
         self.doc_index.delete(doc_id)      # then the record

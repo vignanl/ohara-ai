@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from ohara.chunker.small2big import SmallToBigSplitter
 from ohara.chunker.tiered import TieredChunker
 from ohara.converters._utils import strip_fences
 from ohara.converters.base import ConverterRegistry
@@ -11,6 +12,7 @@ from ohara.pipeline.enrich import EnrichmentPipeline
 from ohara.router.retrieval_router import assign_tier
 from ohara.sources.base import DocumentSource
 from ohara.store.base import VectorStore
+from ohara.store.read_units import SQLiteReadUnitStore
 from ohara.store.sqlite_index import DocRecord, SQLiteDocIndex
 
 
@@ -24,7 +26,11 @@ class IngestionPipeline:
         store: VectorStore,
         doc_index: SQLiteDocIndex | None = None,
         enrichment: EnrichmentPipeline | None = None,
+        splitter: SmallToBigSplitter | None = None,
+        read_units: SQLiteReadUnitStore | None = None,
     ):
+        if (splitter is None) != (read_units is None):
+            raise ValueError("small2big needs both a splitter and a read-unit store")
         self.source = source
         self.converter_registry = converter_registry
         self.tiered_chunker = tiered_chunker
@@ -32,6 +38,8 @@ class IngestionPipeline:
         self.store = store
         self.doc_index = doc_index
         self.enrichment = enrichment
+        self.splitter = splitter
+        self.read_units = read_units
 
     def run(self, force_reindex: bool = False) -> IngestionStats:
         stats = IngestionStats()
@@ -91,13 +99,23 @@ class IngestionPipeline:
                    if hybrid_doc.meta.metadata.get("key_phrases") else {}),
             }
 
-            chunks = self.tiered_chunker.chunk(hybrid_doc, doc_metadata)
-            if not chunks:
-                return "No chunks produced after conversion"
-
-            # Embed prose-only text; full text (with fences) is stored in ChromaDB
-            embed_texts = [strip_fences(c.text) or c.text for c in chunks]
-            embeddings = self.embedder.embed(embed_texts)
+            if self.splitter is not None:
+                # Search small, read whole: search units are embedded as written (table
+                # rows included); the read units they point to go to SQLite first, so a
+                # search hit always finds its parent.
+                read_units, chunks = self.splitter.split(hybrid_doc, doc_metadata)
+                if not chunks:
+                    return "No chunks produced after conversion"
+                embeddings = self.embedder.embed([c.text for c in chunks])
+                self.read_units.replace(meta.id, read_units)
+                self.store.delete(meta.id)   # drop vectors of an earlier split of this content
+            else:
+                chunks = self.tiered_chunker.chunk(hybrid_doc, doc_metadata)
+                if not chunks:
+                    return "No chunks produced after conversion"
+                # Embed prose-only text; full text (with fences) is stored in ChromaDB
+                embed_texts = [strip_fences(c.text) or c.text for c in chunks]
+                embeddings = self.embedder.embed(embed_texts)
 
             # Order matters: vectors first, then the SQLite record. If we crash in between,
             # the next folder sync sees no record and re-ingests (upsert is idempotent).

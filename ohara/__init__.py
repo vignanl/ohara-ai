@@ -46,6 +46,18 @@ def build_reranker(config: OharaConfig):
     )
 
 
+def _build_read_units(config: OharaConfig):
+    """The read-unit store in small2big mode; None in tiered mode."""
+    if config.chunking_mode == "tiered":
+        return None
+    if config.chunking_mode != "small2big":
+        raise ValueError(f"Unknown OHARA_CHUNKING: {config.chunking_mode}")
+    import os
+    from ohara.store.read_units import SQLiteReadUnitStore
+    os.makedirs(os.path.dirname(os.path.abspath(config.sqlite_path)), exist_ok=True)
+    return SQLiteReadUnitStore(db_path=config.sqlite_path)
+
+
 def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
     embedder = build_embedder(config)
     store = ChromaVectorStore(persist_dir=config.chroma_persist_dir)
@@ -56,6 +68,7 @@ def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
         reranker=reranker,
         top_k_retrieve=config.top_k_retrieve,
         top_k_rerank=config.top_k_rerank,
+        read_units=_build_read_units(config),
     )
     llm = build_llm(config)
     return QueryPipeline(
@@ -64,6 +77,7 @@ def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
         prompt_builder=PromptBuilder(),
         llm=llm,
         code_gen=TableCodeGenerator(llm=llm),
+        context_budget_tokens=config.context_budget_tokens,
     )
 
 
@@ -96,6 +110,15 @@ def build_ingestion_pipeline(
     )
     doc_index = doc_index or SQLiteDocIndex(db_path=config.sqlite_path)
     enrichment = default_enrichment_pipeline() if with_enrichment else None
+    read_units = _build_read_units(config)
+    splitter = None
+    if read_units is not None:
+        from ohara.chunker.small2big import SmallToBigSplitter
+        splitter = SmallToBigSplitter(
+            read_whole_tokens=config.read_whole_tokens,
+            max_read_tokens=config.max_read_tokens,
+            unit_words=config.search_unit_words,
+        )
 
     return IngestionPipeline(
         source=source,
@@ -105,4 +128,6 @@ def build_ingestion_pipeline(
         store=store,
         doc_index=doc_index,
         enrichment=enrichment,
+        splitter=splitter,
+        read_units=read_units,
     )

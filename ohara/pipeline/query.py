@@ -20,6 +20,13 @@ STRATEGIES: dict[QueryType, dict] = {
     "summary": {"top_k_retrieve": 100, "top_k_rerank": 100,  "vector_threshold": 0.35},
 }
 
+# Search small, read whole: search units are reranked, then mapped to their read units.
+# top_k_rerank here is the most read units given to the LLM; the token budget also applies.
+STRATEGIES_SMALL2BIG: dict[QueryType, dict] = {
+    "lookup":  {"top_k_retrieve": 30,  "top_k_rerank": 5,   "vector_threshold": 0.45},
+    "summary": {"top_k_retrieve": 100, "top_k_rerank": 100, "vector_threshold": 0.35},
+}
+
 
 def _table_answer(
     question: str,
@@ -54,6 +61,7 @@ class QueryPipeline:
         llm: LLM,
         code_gen: Optional[TableCodeGenerator] = None,
         sandbox_timeout: int = 10,
+        context_budget_tokens: int = 4000,
     ):
         self.retrieval = retrieval
         self.memory = memory
@@ -61,6 +69,7 @@ class QueryPipeline:
         self.llm = llm
         self.code_gen = code_gen
         self.sandbox_timeout = sandbox_timeout
+        self.context_budget_tokens = context_budget_tokens
 
     def retrieve_context(self, question: str) -> tuple[QueryType, list[RankedChunk]]:
         """
@@ -70,6 +79,8 @@ class QueryPipeline:
         query_type = classify(question)
         if query_type == "conversational":
             return query_type, []
+        if getattr(self.retrieval, "read_units", None) is not None:
+            return query_type, self._retrieve_small2big(question, query_type)
         strategy = STRATEGIES[query_type]
         ranked = self.retrieval.retrieve(
             question,
@@ -80,6 +91,23 @@ class QueryPipeline:
         if query_type == "summary":
             relevant_chunks.sort(key=lambda c: c.chunk.metadata.get("chunk_index", 0))
         return query_type, relevant_chunks
+
+    def _retrieve_small2big(self, question: str, query_type: QueryType) -> list[RankedChunk]:
+        strategy = STRATEGIES_SMALL2BIG[query_type]
+        ranked = self.retrieval.retrieve(
+            question,
+            top_k=strategy["top_k_retrieve"],          # rerank every search unit found
+            top_k_retrieve=strategy["top_k_retrieve"],
+        )
+        hits = [c for c in ranked if c.vector_score >= strategy["vector_threshold"]]
+        units = self.retrieval.expand(hits, strategy["top_k_rerank"], self.context_budget_tokens)
+        if query_type == "summary":
+            # Read in document order: each document's units together, in page order
+            first_seen: dict[str, int] = {}
+            for u in units:
+                first_seen.setdefault(u.chunk.doc_id, len(first_seen))
+            units.sort(key=lambda c: (first_seen[c.chunk.doc_id], c.chunk.metadata.get("chunk_index", 0)))
+        return units
 
     def generate_answer(
         self,
