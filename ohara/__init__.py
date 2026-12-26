@@ -72,6 +72,7 @@ def build_query_pipeline(config: OharaConfig) -> QueryPipeline:
         top_k_retrieve=config.top_k_retrieve,
         top_k_rerank=config.top_k_rerank,
         read_units=_build_read_units(config),
+        keyword_top_k=config.keyword_top_k,
     )
     llm = build_llm(config)
     return QueryPipeline(

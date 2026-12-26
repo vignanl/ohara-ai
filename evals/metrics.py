@@ -117,6 +117,7 @@ def aggregate(rows: list[dict]) -> dict:
         "doc_recall@20_vector": _rate(
             r["doc_rank_vector"] is not None and r["doc_rank_vector"] <= 20 for r in rows
         ),
+        "doc_recall_candidates": _rate(r["doc_in_candidates"] for r in rows if "doc_in_candidates" in r),
         "answer_in_context": _rate(r["answer_end_token"] is not None for r in strong),
         **{
             f"answer_hit@{b}": _rate(

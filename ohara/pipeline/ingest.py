@@ -107,7 +107,7 @@ class IngestionPipeline:
                 if not chunks:
                     return "No chunks produced after conversion"
                 embeddings = self.embedder.embed([c.text for c in chunks])
-                self.read_units.replace(meta.id, read_units)
+                self.read_units.replace(meta.id, read_units, chunks)
                 self.store.delete(meta.id)   # drop vectors of an earlier split of this content
             else:
                 chunks = self.tiered_chunker.chunk(hybrid_doc, doc_metadata)

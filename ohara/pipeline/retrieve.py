@@ -3,7 +3,7 @@ from ohara.chunker.small2big import estimate_tokens
 from ohara.embedder.base import Embedder
 from ohara.store.base import VectorStore
 from ohara.reranker.base import Reranker
-from ohara.models import Chunk, RankedChunk
+from ohara.models import Chunk, RankedChunk, RetrievedChunk
 
 
 class RetrievalPipeline:
@@ -15,6 +15,7 @@ class RetrievalPipeline:
         top_k_retrieve: int = 20,
         top_k_rerank: int = 5,
         read_units=None,
+        keyword_top_k: int = 0,
     ):
         self.embedder = embedder
         self.store = store
@@ -22,11 +23,25 @@ class RetrievalPipeline:
         self.top_k_retrieve = top_k_retrieve
         self.top_k_rerank = top_k_rerank
         self.read_units = read_units   # SQLiteReadUnitStore in small2big mode, else None
+        self.keyword_top_k = keyword_top_k   # BM25 hits added to the vector hits; 0 = off
 
     def retrieve(self, query: str, top_k: int | None = None, top_k_retrieve: int | None = None) -> List[RankedChunk]:
-        query_embedding = self.embedder.embed_query(query)
-        candidates = self.store.search(query_embedding, top_k=top_k_retrieve or self.top_k_retrieve)
+        candidates = self.candidates(query, top_k_retrieve or self.top_k_retrieve)
         return self.reranker.rerank(query, candidates, top_k=top_k or self.top_k_rerank)
+
+    def candidates(self, query: str, top_k: int) -> List[RetrievedChunk]:
+        """
+        What the reranker gets to see: the `top_k` nearest vectors, plus the best keyword
+        matches they missed. Keyword hits carry their real vector score, so the relevance
+        cut-off treats both kinds alike.
+        """
+        embedding = self.embedder.embed_query(query)
+        hits = self.store.search(embedding, top_k=top_k)
+        if self.read_units is not None and self.keyword_top_k > 0:
+            seen = {h.chunk.id for h in hits}
+            extra = [i for i in self.read_units.keyword_search(query, self.keyword_top_k) if i not in seen]
+            hits = hits + self.store.get_scored(extra, embedding)
+        return hits
 
     def expand(self, hits: List[RankedChunk], max_units: int, budget_tokens: int) -> List[RankedChunk]:
         """

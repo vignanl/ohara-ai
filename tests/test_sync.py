@@ -42,6 +42,9 @@ class MemoryStore(VectorStore):
     def search(self, query_embedding, top_k=10):
         return [RetrievedChunk(chunk=c, score=1.0) for c in list(self.chunks.values())[:top_k]]
 
+    def get_scored(self, ids, query_embedding):
+        return [RetrievedChunk(chunk=self.chunks[i], score=0.5) for i in ids if i in self.chunks]
+
     def delete(self, doc_id):
         self.chunks = {k: c for k, c in self.chunks.items() if c.doc_id != doc_id}
 

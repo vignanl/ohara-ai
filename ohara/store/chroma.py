@@ -1,5 +1,6 @@
 from typing import List
 import chromadb
+import numpy as np
 from ohara.store.base import VectorStore
 from ohara.models import Chunk, RetrievedChunk
 
@@ -45,6 +46,22 @@ class ChromaVectorStore(VectorStore):
             score = 1.0 - results["distances"][0][i]
             chunks.append(RetrievedChunk(chunk=chunk, score=score))
         return chunks
+
+    def get_scored(self, ids: List[str], query_embedding: List[float]) -> List[RetrievedChunk]:
+        if not ids:
+            return []
+        got = self.collection.get(ids=ids, include=["documents", "metadatas", "embeddings"])
+        q = np.asarray(query_embedding, dtype=float)
+        found = {}
+        for i, chunk_id in enumerate(got["ids"]):
+            v = np.asarray(got["embeddings"][i], dtype=float)
+            norm = float(np.linalg.norm(q) * np.linalg.norm(v))
+            meta = got["metadatas"][i]
+            found[chunk_id] = RetrievedChunk(
+                chunk=Chunk(id=chunk_id, doc_id=meta["doc_id"], text=got["documents"][i], metadata=meta),
+                score=float(q @ v) / norm if norm else 0.0,
+            )
+        return [found[i] for i in ids if i in found]
 
     def delete(self, doc_id: str) -> None:
         self.collection.delete(where={"doc_id": {"$eq": doc_id}})

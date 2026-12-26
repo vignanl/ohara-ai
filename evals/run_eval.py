@@ -110,6 +110,13 @@ def evaluate_question(q: Question, qp, count_tokens) -> tuple[dict, str, list]:
     vec = qp.retrieval.store.search(qp.retrieval.embedder.embed_query(q.question), top_k=20)
     vec_names = [Path(c.chunk.metadata.get("source_path", "")).name for c in vec]
 
+    # What the reranker was given: the vector hits, plus the keyword hits if they are on
+    from ohara.pipeline.query import STRATEGIES, STRATEGIES_SMALL2BIG
+    strategies = STRATEGIES if qp.retrieval.read_units is None else STRATEGIES_SMALL2BIG
+    strategy = strategies.get(query_type, strategies["lookup"])
+    cand = qp.retrieval.candidates(q.question, strategy["top_k_retrieve"])
+    cand_names = [Path(c.chunk.metadata.get("source_path", "")).name for c in cand]
+
     row = {
         "id": q.id,
         "group": q.group,
@@ -121,6 +128,8 @@ def evaluate_question(q: Question, qp, count_tokens) -> tuple[dict, str, list]:
         "retrieval_ms": round(retrieval_ms, 1),
         "doc_rank": doc_rank(names, q.gold_doc),
         "doc_rank_vector": doc_rank(vec_names, q.gold_doc),
+        "doc_in_candidates": q.gold_doc in cand_names,
+        "n_candidates": len(cand),
         "answer_end_token": answer_end_token(texts, q.needles, count_tokens),
         "context_tokens": sum(count_tokens(t) for t in texts),
         "context": [
@@ -291,7 +300,7 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
 
 def print_summary(s: dict) -> None:
     o = s["overall"]
-    cols = ["n", "doc_recall@1", "doc_recall@5", "doc_mrr", "doc_recall@20_vector",
+    cols = ["n", "doc_recall@1", "doc_recall@5", "doc_mrr", "doc_recall@20_vector", "doc_recall_candidates",
             "answer_in_context", *[f"answer_hit@{b}" for b in BUDGETS],
             "context_tokens_p50", "retrieval_ms_p50", "retrieval_ms_p95"]
     rows = [("overall", o)]

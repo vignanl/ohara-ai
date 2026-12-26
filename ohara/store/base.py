@@ -14,6 +14,10 @@ class VectorStore(ABC):
     def search(self, query_embedding: List[float], top_k: int = 10) -> List[RetrievedChunk]: ...
 
     @abstractmethod
+    def get_scored(self, ids: List[str], query_embedding: List[float]) -> List[RetrievedChunk]:
+        """The chunks with these ids (missing ones left out), scored as `search` would, in the order given."""
+
+    @abstractmethod
     def delete(self, doc_id: str) -> None: ...
 
     @abstractmethod
