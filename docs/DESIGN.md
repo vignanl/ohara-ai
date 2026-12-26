@@ -413,7 +413,34 @@ Counts of questions; the bge-reranker-base columns are the embedder runs above.
   the top 5 against nomic's 74.
 - q_0054 fails in all four: it never reaches the vector top 20, so no reranker can fix it.
 
-Defaults stay nomic-embed-text and bge-reranker-base. Next to test: hybrid BM25.
+Defaults stay nomic-embed-text and bge-reranker-base.
+
+### Keyword search next to vectors (commit efd1273, 8 GB M1, nomic, bge-reranker-base)
+
+`OHARA_KEYWORD_TOP_K=10` adds the 10 best BM25 search units to the 30 vector hits, without
+duplicates, before reranking. The index is an SQLite full-text table written and deleted with
+the read units. Counts of questions, off → on:
+
+| | personal_in (57) | EManual (91) |
+|---|---|---|
+| Gold document reached the reranker | 56 → 56 | 80 → 82 |
+| Gold document in top 5 | 56 → 56 | 72 → 73 (2 gained, 1 lost) |
+| Gold document first | 49 → 49 | 54 → 56 (2 gained, 0 lost) |
+| Search units reranked, mean | 30 → 32.4 | 30 → 33.2 |
+| Retrieval time, mean | 3.3 → 3.7 s | 1.8 → 2.0 s |
+
+A small gain for about 12% more retrieval time; two questions are not proof. It does not fix
+q_0054: many units of the Star Health policy match its words better than the bank row does.
+
+### Known problem: EManual gold labels
+
+The harness labels a question with the section where its reference answer *begins*. TV answers
+often run on into the next sections, so the label can be a page with only a heading: six
+"Can I configure Sharpness?"-type questions point at an 18-word intro, while the section that
+lists those settings is retrieved and counted as a miss. A rough re-score that accepts every
+section holding at least 20% of the answer puts TV top 5 at 34 of 41 instead of 26 (nomic,
+small2big); S10 does not change. Every EManual TV and overall number in this file and the
+README is therefore too low until the labels are fixed.
 
 ## 10. Hardware tiers
 
