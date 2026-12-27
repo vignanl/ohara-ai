@@ -30,7 +30,7 @@ commit, dirty flag, config, machine) and writes per-question detail to `runs/`
 
 ### What it does differently from the May harness
 
-- **Real pipeline.** Documents go through the converters, enrichment and `TieredChunker`;
+- **Real pipeline.** Documents go through the converters, enrichment and the configured chunking;
   questions go through `QueryPipeline.retrieve_context`, the same routing, reranking and
   score thresholds the API uses.
 - **Chunk-size-fair scoring.** Instead of "does the top chunk contain the answer" (which
@@ -43,18 +43,47 @@ commit, dirty flag, config, machine) and writes per-question detail to `runs/`
 | Dataset | Documents | Questions | Gold |
 |---|---|---|---|
 | `personal_in` (in repo) | 8 synthetic Indian personal documents: health policies, ITRs, electricity bills, a bank statement (PDF, XLSX) | 57 | Source document + exact answer string |
-| `emanual` (download) | Samsung Galaxy S10 + Smart TV manuals, one file per section | 100 (9 excluded: answer text not in any section) | Section containing the answer |
+| `emanual` (download) | Samsung Galaxy S10 + Smart TV manuals, one file per section | 100 | The section the dataset names for each answer, checked against the text; sections repeating the whole answer count too |
 
-`personal_in` marks 21 questions as **ambiguous** ("this policy" with two policies
+`personal_in` marks 18 questions as **ambiguous** ("this policy" with two policies
 indexed) and reports an `unambiguous` slice; answers shorter than 5 letters/digits are
 scored at document level only. See `datasets/personal_in/README.md`.
+
+### Harness versions
+
+Scores are only comparable within one version. `show_results` lists the newest; `--all` adds
+the rest.
+
+- **v3 (2026-12-27)**, after an audit of the labels and scoring:
+  - EManual labels came from the first section containing the answer's opening words. TV
+    answers often run over several sections, so about 13 labels were a heading page. The
+    section the dataset itself names is used now. For the S10 manual both methods agree on
+    all 50 questions.
+  - One label was a duplicate file that Ohara rightly does not index twice, so it could never
+    be found. Identical content now counts.
+  - 9 questions excluded because their answer starts with a menu path are back.
+  - personal_in: q_0053 and q_0054 asked for an amount but their reference had none; q_0054
+    (Star Health premium) is also answered by the policy itself; q_0025, q_0035 and q_0044
+    were wrongly marked ambiguous; q_0010 ("30 days") is too common to locate.
+  - An answer only counts inside a gold document, and "33,571.00" matches "33,571".
+  - The git commit is recorded when a run starts, not when it ends.
+- **v2 (2026-12-18)**: real pipeline, chunk-size-fair scoring.
+- **v1 (May 2026)**: standalone chunker.
+
+### Known limits
+
+- personal_in has 8 documents: "in top 5" is easy, and the default setup scores 57 of 57.
+- Both sets were used to choose settings. There is no held-out set.
+- File names reach the index, and the synthetic ones are descriptive
+  (`insurance_star_001.pdf`), which helps retrieval.
 
 ### Metrics
 
 | Metric | Meaning |
 |---|---|
-| `doc_recall@1`, `doc_recall@5`, `doc_mrr` | Rank of the first chunk from the gold document in the final context |
-| `doc_recall@20_vector` | Gold document among the 20 vector candidates, before reranking |
+| `doc_recall@1`, `doc_recall@5`, `doc_mrr` | Rank of the first chunk from a gold document in the final context |
+| `doc_recall@20_vector` | Gold document among the 20 nearest vectors |
+| `doc_recall_candidates` | Gold document among everything the reranker was given |
 | `answer_in_context` | The answer appears anywhere in the context |
 | `answer_hit@512/1024/2048` | The answer ends within the first N context tokens (bge tokenizer) |
 | `context_tokens_p50/p95` | Size of what the LLM has to read; drives latency on small machines |

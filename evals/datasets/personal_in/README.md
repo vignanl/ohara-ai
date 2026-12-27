@@ -5,7 +5,8 @@ bills, a bank statement) and 57 single-document lookup questions. All names, pol
 numbers, PANs and account numbers are fictional.
 
 - `documents/`: the files exactly as Ohara ingests them (7 PDF, 1 XLSX)
-- `questions.jsonl`: `question`, `answer`, `needles`, `source_doc`, `category`
+- `questions.jsonl`: `question`, `answer`, `needles`, `source_doc`, `category`, and where needed
+  `also_in` (another document that answers it) and `weak` (answer too common to locate)
 
 `needles` are the strings that count as the answer being present. The bank-statement
 answers were written against a plain-text rendering ("Opening Balance: Rs. 42,315.60");
@@ -21,7 +22,7 @@ the documents are not theirs.
 
 ## Ambiguous questions
 
-`ambiguous: true` marks 21 questions that name no identifying entity (person, company,
+`ambiguous: true` marks 18 questions that name no identifying entity (person, company,
 insurer, plan or month) while the corpus holds two or more documents of the same kind
 that could answer them, e.g. "What is the co-payment percentage for this policy?" with
 two health policies indexed. No retrieval system can know which document is meant, so

@@ -187,7 +187,8 @@ Keep the rule for what the LLM reads; change what is searched. Each document is 
 - **Sizes are estimated tokens with tables included** (3 characters per token, on the
   pessimistic side), so the bank workbook (about 4,000 estimated tokens) is read one sheet
   at a time instead of whole.
-- **Query**: the top 30 search units (100 for summaries) are reranked, filtered by the same
+- **Query**: the top 30 search units (100 for summaries), plus the 10 best keyword (BM25)
+  matches they missed, are reranked, filtered by the same
   vector-score thresholds as before, and replaced by their read units: each unit once, in
   the order of its best search unit, up to 5 units and `OHARA_CONTEXT_BUDGET` (4,000)
   estimated tokens. A unit that does not fit is skipped so a smaller one can still fit;
@@ -200,27 +201,25 @@ What it does to the evaluation documents: bills and tax returns are one read uni
 (5 to 8 search units); the bank workbook is 4 read units (its 2,700-token transactions sheet
 whole) and 10 search units; each 14-page policy is 14 read units and 44 search units.
 
-**Measured** (commit aefec74, same embedder and reranker as the tiered baseline):
+**Measured** (commit 7a94944, harness v3, same embedder and reranker; counts of questions):
 
-| | tiered | small2big |
-|---|---|---|
-| personal_in: gold document first | 0.72 | **0.86** |
-| personal_in: in top 5 | 0.88 | **0.98** |
-| personal_in unambiguous: first | 0.86 | **0.94** |
-| bank statement: first | 0.38 | **0.88** |
-| EManual: gold section first / top 5 | 0.58 / 0.75 | 0.59 / **0.79** |
-| EManual TV: first / top 5 | 0.34 / 0.61 | 0.34 / 0.63 |
-| personal_in median context tokens | 3,974 | 3,832 |
-| EManual median context tokens | 712 | 976 |
-| Retrieval time, median (personal / EManual) | 3.7 s / 3.7 s | 2.7 s / 1.7 s |
+| | tiered | small2big | small2big + keyword (default) |
+|---|---|---|---|
+| personal_in (57): first / top 5 | 42 / 51 | 50 / 57 | 50 / 57 |
+| personal_in unambiguous (39): first / top 5 | 34 / 36 | 38 / 39 | 38 / 39 |
+| bank statement (8): first / top 5 | 4 / 5 | 8 / 8 | 8 / 8 |
+| EManual (100): first / top 5 | 75 / 86 | 72 / 90 | 74 / 92 |
+| EManual TV (50): first / top 5 | 36 / 43 | 32 / 44 | 33 / 45 |
+| EManual (100): reached the reranker | 91 | 98 | 100 |
+| Median context tokens (personal / EManual) | 3,974 / 729 | 3,832 / 986 | 3,712 / 992 |
+| Retrieval time, median (personal / EManual) | 3.0 s / 2.7 s | 2.8 s / 1.7 s | 3.3 s / 2.0 s |
 
-So the small reranker now reads every search unit whole, and it does about as well as the
-1,024-token reranker did on tiered chunks (0.91 first) at a twentieth of the time. Of the
-8 personal questions that miss first place, 6 are ambiguous ("this policy", with two
-near-identical policies) and the gold document is second. The other two: a March bill
-outranked by the March bank statement, and "the amount paid towards Star Health" where the
-bank row never reaches the top 30 because the policy pages match the words better. That is
-an exact-term problem, for hybrid BM25.
+Against tiered, the default gains 6 personal questions in the top 5 and loses none, and gains
+8 and loses 2 on the manuals. For first place it is clearly ahead only on personal documents
+(11 gained, 3 lost); on the manuals it is even (7 gained, 8 lost) and slightly behind on TV.
+Of the 7 personal questions not in first place, 6 are ambiguous ("this policy", with two
+near-identical policies); the other is q_0041, a March bill outranked by the March bank
+statement.
 
 Not yet measured: answer quality (the model ladder), and the read-whole and budget
 thresholds, which were set by reasoning, not tuned.
@@ -231,8 +230,8 @@ thresholds, which were set by reasoning, not tuned.
 
 | Type | Retrieval | Example |
 |---|---|---|
-| lookup | vector top 20 → rerank → top 5, vector score ≥ 0.45 | "What is my monthly premium?" |
-| summary | vector top 100 → rerank → up to 100, score ≥ 0.35, restored to document order | "Summarise this policy" |
+| lookup | vector top 30 + 10 keyword hits → rerank → up to 5 read units, vector score ≥ 0.45 | "What is my monthly premium?" |
+| summary | vector top 100 + 10 keyword hits → rerank → read units within the budget, score ≥ 0.35, restored to document order | "Summarise this policy" |
 | conversational (≤ 2 words or a greeting) | none | "Thanks!" |
 
 **Router 2, answer strategy** (`ohara/router/query_router.py`):
@@ -290,15 +289,14 @@ has two parts, and different levers close each:
 
 ### Levers, in the order the evidence points to
 
-1. Search small, read whole (section 5). Built; personal_in first-place 0.72 → 0.86.
-2. Hybrid search: BM25 next to vectors, for exact terms (policy numbers, short manual
-   questions like "Sharpness"; 27% of TV-manual questions never reach the vector top 20).
+1. Search small, read whole (section 5). Built; personal_in first place 42 → 50 of 57.
+2. Hybrid search: BM25 next to vectors, for exact terms. Built; a small gain (below).
 3. Routing fixes: send only real aggregations to code-gen.
 4. Converter fixes: form-like spreadsheets currently become verbose JSON with empty cells.
 5. Query rewriting for follow-up questions.
-6. A larger reranker. Measured on small2big search units and not worth it so far (below).
+6. A larger reranker: better on the manuals, too slow for an 8 GB laptop (below).
 
-### Harness (`evals/run_eval.py`, harness v2)
+### Harness (`evals/run_eval.py`, harness v3)
 
 - Indexes each dataset with the real ingest pipeline into throwaway stores and asks each
   question through `QueryPipeline.retrieve_context`, the same path the API uses.
@@ -316,8 +314,36 @@ has two parts, and different levers close each:
 
 | Dataset | Documents | Questions |
 |---|---|---|
-| `personal_in` | 8 synthetic Indian household documents (policies, ITRs, bills, a bank statement) | 57, of which 21 are ambiguous (no name, two documents of the kind) and reported separately |
-| `emanual` | Samsung S10 and Smart TV manuals, one file per section (706) | 91 (9 excluded, reason recorded) |
+| `personal_in` | 8 synthetic Indian household documents (policies, ITRs, bills, a bank statement) | 57, of which 18 are ambiguous (no name, two documents of the kind) and reported separately |
+| `emanual` | Samsung S10 and Smart TV manuals, one file per section (706) | 100 |
+
+### Corrected scores (harness v3, 2026-12-27)
+
+An audit found wrong gold labels and matching bugs in harness v2 (listed in
+`evals/README.md`). Section 5 has the corrected runs. The larger reranker, re-run on the
+default setup (commit 7a94944):
+
+| | bge-reranker-base (default) | bge-reranker-v2-m3, 512 tokens |
+|---|---|---|
+| personal_in (57): first / top 5 | 50 / 57 | 47 / 56 |
+| EManual (100): first / top 5 | 74 / 92 | 79 / 97 |
+| Retrieval time, median (personal / EManual) | 3.3 s / 2.0 s | 14.4 s / 8.8 s |
+
+- On the manuals the larger reranker gains 6 questions in the top 5 and loses 1. That is a
+  real possibility, not proof (sign test p = 0.13). On personal documents it is no better; the
+  5 it moves out of first place are 4 ambiguous ones and q_0054, where the first document is
+  one that also states a Star Health premium.
+- At 4 to 5 times the time it stays off by default on an 8 GB laptop. It is the first thing
+  to turn on with a GPU: all 100 gold sections now reach the reranker, so ranking is the only
+  place retrieval still loses manual questions.
+
+The embedder runs below, re-scored from their saved contexts with the corrected labels (same
+91 manual questions as then; first / top 5): nomic 65 / 82, nomic with prefixes 66 / 84,
+Qwen3 68 / 83, embeddinggemma 66 / 83. Still no clear winner, so nomic stays.
+
+**The tables from here to the end of this section are harness v2** and are kept as a record.
+Their EManual numbers are too low, mostly on TV, and q_0054 counts as a miss although the
+document found first answers it.
 
 ### Baselines, tiered chunking (8 GB M1, bge-reranker-base; reproduced exactly at commit 28f7151)
 
@@ -402,7 +428,7 @@ Counts of questions; the bge-reranker-base columns are the embedder runs above.
 | EManual: in vector top 20 | 76 | 76 | 81 | 81 |
 | Retrieval time, median (personal / EManual) | 4.4 s / 1.7 s | 10.7 s / 6.9 s | 4.5 s / 1.7 s | 18.9 s / 8.7 s |
 
-- `bge-reranker-v2-m3` gives no measurable gain at 2 to 5 times the retrieval time.
+- (Harness v2; the corrected scores above change this.) `bge-reranker-v2-m3` gives no measurable gain at 2 to 5 times the retrieval time.
   Compared question by question it wins and loses about equally (EManual top 5 with nomic:
   4 gained, 2 lost). The sets are small, so a gain of a few questions could go unseen.
 - Its large lead in the sweep above came with long tiered chunks and a 1,024-token limit.
@@ -433,16 +459,6 @@ On by default since 2026-12-27: a small gain for about 12% more retrieval time; 
 questions are not proof. It does not fix
 q_0054: many units of the Star Health policy match its words better than the bank row does.
 
-### Known problem: EManual gold labels
-
-The harness labels a question with the section where its reference answer *begins*. TV answers
-often run on into the next sections, so the label can be a page with only a heading: six
-"Can I configure Sharpness?"-type questions point at an 18-word intro, while the section that
-lists those settings is retrieved and counted as a miss. A rough re-score that accepts every
-section holding at least 20% of the answer puts TV top 5 at 34 of 41 instead of 26 (nomic,
-small2big); S10 does not change. Every EManual TV and overall number in this file and the
-README is therefore too low until the labels are fixed.
-
 ## 10. Hardware tiers
 
 | Machine | LLM | Reranker | Notes |
@@ -454,8 +470,8 @@ README is therefore too low until the labels are fixed.
 ## 11. Roadmap
 
 **v0.1** (public repo, one-command setup, real numbers):
-1. ~~Chunking and context changes from section 5~~ done (search small, read whole); next:
-   hybrid BM25, embedder and reranker comparison on the new search units.
+1. ~~Chunking and context changes from section 5~~, ~~keyword search~~, ~~embedder and
+   reranker comparison~~ done; next: a harder personal set with a held-out part.
 2. OpenAI-compatible endpoint with citations; Open WebUI as the UI.
 3. Follow-up question rewriting.
 4. Docker Compose: Ohara, Ollama, Open WebUI.

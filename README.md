@@ -316,7 +316,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (232 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (244 tests).
 
 ---
 
@@ -324,33 +324,41 @@ The unit test suite covers converters, chunking, enrichment, retrieval routing, 
 
 Measured with the harness in `evals/`, which indexes each dataset through the real ingest
 pipeline and asks every question through the same query path as the API. Machine: 8 GB
-Apple M1, CPU reranking. Every number below is a run recorded in `evals/results.jsonl`;
-accuracy was identical across repeated runs, latency ranges over them (the laptop was swapping).
+Apple M1, CPU reranking. Every number below is a run recorded in `evals/results.jsonl`
+(commit 7a94944, labels `v3-tiered` and `v3-default`).
 
-| Dataset | Questions | Chunking | Gold document first | Gold document in top 5 | Median context (tokens) | Retrieval time (median) |
+| Dataset | Questions | Chunking | Right document first | In top 5 | Median context (tokens) | Retrieval time (median) |
 |---|---|---|---|---|---|---|
-| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | tiered | 0.72 | 0.88 | 3,974 | 3.7 s |
-| | | **small2big** | **0.86** | **0.98** | 3,832 | 2.7 s |
-| EManual: Samsung S10 manual | 50 | tiered | 0.78 | 0.86 | 511 | 1.9 to 2.4 s |
-| | | **small2big** | **0.80** | **0.92** | 730 | 1.7 s |
-| EManual: Samsung Smart TV manual | 41 | tiered | 0.34 | 0.61 | 916 | 2.9 to 7.0 s |
-| | | **small2big** | 0.34 | **0.63** | 1,434 | 1.8 s |
+| Personal documents (synthetic: policies, tax returns, bills, bank statement) | 57 | tiered | 0.74 | 0.89 | 3,974 | 3.0 s |
+| | | **small2big + keyword (default)** | **0.88** | **1.00** | 3,712 | 3.3 s |
+| EManual: Samsung S10 manual | 50 | tiered | 0.78 | 0.86 | 511 | 2.0 s |
+| | | **small2big + keyword (default)** | **0.82** | **0.94** | 697 | 2.0 s |
+| EManual: Samsung Smart TV manual | 50 | tiered | **0.72** | 0.86 | 919 | 2.9 s |
+| | | **small2big + keyword (default)** | 0.66 | **0.90** | 1,647 | 1.9 s |
 
-Both modes use the same embedder (nomic-embed-text) and reranker (bge-reranker-base, 512
-tokens). Tiered runs: commit 28f7151 (manuals) and e12587d (personal); small2big runs:
-commit aefec74. On the personal set, small2big lifts the bank statement from 0.38 to 0.88
-"first", and 0.94 of the unambiguous questions find the gold document first.
+Both use the same embedder (nomic-embed-text) and reranker (bge-reranker-base, 512 tokens).
 
 What these show (details in [docs/DESIGN.md](docs/DESIGN.md)):
 
-- Searching small pieces fixes what the tiered mode got wrong: the reranker read only the
-  first 512 tokens of a whole-document chunk, and table rows were not embedded at all.
-  small2big reaches about what a 1,024-token reranker did on tiered chunks (0.91 first)
-  without its minute per question.
-- Most remaining personal misses are the two near-identical health policies, where "this
-  policy" does not say which. The others need exact keyword matching (a bank row naming
-  "Star Health"); hybrid keyword (BM25) search is planned. Short keyword questions on the
-  TV manual miss for the same reason.
+- Searching small pieces finds more of the right documents, most clearly on the personal set
+  (6 questions gained in the top 5, none lost). On the TV manual the older mode puts the
+  right section first slightly more often.
+- With the default settings the right section reaches the reranker for all 100 manual
+  questions; the 8 that miss the top 5 are lost in reranking. A larger reranker
+  (`BAAI/bge-reranker-v2-m3`) gets 97 of 100 into the top 5, at 8.8 s per question on this
+  laptop.
+
+How far to trust them:
+
+- **Corrected on 2026-12-27.** Earlier versions of this table were scored with wrong labels:
+  many TV questions pointed at a heading page instead of the section with the answer, and 9
+  questions were left out. Ohara did not change; the scoring did. TV numbers rose most
+  (top 5 was shown as 0.63).
+- The personal set has only 8 documents, so "in top 5" is easy there and 1.00 means the
+  test has run out of room, not that retrieval is perfect.
+- Settings were chosen while looking at these same questions; there is no held-out set yet.
+- Differences of two or three questions are within noise.
+- This is retrieval only: whether the answer the LLM writes is right is not measured yet.
 
 ### Running evals yourself
 
@@ -387,7 +395,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (232 tests, no external dependencies)
+├── tests/                # Unit tests (244 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py
