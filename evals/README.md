@@ -49,6 +49,20 @@ commit, dirty flag, config, machine) and writes per-question detail to `runs/`
 indexed) and reports an `unambiguous` slice; answers shorter than 5 letters/digits are
 scored at document level only. See `datasets/personal_in/README.md`.
 
+### What stops or voids a run
+
+A score that can't be trusted is worse than none, so the harness stops instead of printing one:
+
+- **Uncommitted code:** nothing is recorded unless the code is committed (`--limit N` still works; it never records).
+- **Incomplete data:** a missing question, label or gold document, a document that fails to index, or a question none of whose documents reached the index.
+- **Known scores first:** before indexing, made-up contexts and answers go through the scorer. Right ones must score 100%, and wrong, empty and swapped ones 0% (`controls.py`).
+- **The judge is tested too:** before any model answers, the judge grades about 40 answers whose grade is known. One mistake stops the run.
+- **Failed calls:** each is tried 3 times. If one still fails, that model is marked INCOMPLETE and gets no score, only the range it could be in. Answers cut off at a length limit count as failed.
+
+Every run stores a hash of its documents, questions and labels (`dataset_hash`); compare only runs with the same one.
+
+`python -m evals.mutate` tests the tests: it puts one small bug at a time into a copy of the scoring code and lists the ones no test notices.
+
 ### Harness versions
 
 Scores are only comparable within one version. `show_results` lists the newest; `--all` adds
@@ -114,8 +128,14 @@ the frontier model is the quality ceiling that local models are compared against
 |---|---|
 | `judge_score` | Mean judge grade: correct 1, partial 0.5, incorrect / no answer 0 |
 | `correct`, `partial`, `incorrect`, `no_answer` | Share of judged answers per verdict |
-| `needle_accuracy` | The answer contains the exact gold value (personal_in only; no judge needed) |
+| `value_hit`, `value_miss`, `value_unclear` | Does the answer give the gold value, compared by meaning (₹10,00,000 = Rs. 10 lakh)? Checked by code, no judge; `unclear` when another value of the same kind is there too, or after a "not" (personal_in only) |
+| `disagreements` | Answers where the judge and the value check contradict each other. Read these: one of the two is wrong |
+| `complete` | False when any answer or grade failed; then there is no score |
 | `answer_s_p50/p95` | Seconds per answer; cloud latency includes the network, so compare local with local |
+
+Models run at temperature 0 where the provider allows it (`openai:` models use their
+default). OpenRouter can serve one open-weight model from hosts with different quantization,
+so small differences between two runs are not findings.
 
 The judge sees the question, the reference and the answer, not the context: it grades
 correctness, not faithfulness. Its model is stored with every run; a judge may favour its

@@ -4,6 +4,7 @@ import pytest
 from evals.judge import parse_verdict
 from evals.llms import build_eval_llm, is_local, parse_spec
 from evals.metrics import aggregate_generation
+from ohara.llm.base import IncompleteAnswer
 from ohara.llm.openai import OpenAILLM
 
 
@@ -16,11 +17,16 @@ class TestParseVerdict:
         out = parse_verdict('Sure.\n```json\n{"verdict": "Correct", "reason": "ok"}\n```')
         assert out["verdict"] == "correct"
 
-    def test_incorrect_is_not_read_as_correct(self):
-        assert parse_verdict("The answer is incorrect.")["verdict"] == "incorrect"
+    def test_quotes_inside_the_reason_do_not_matter(self):
+        out = parse_verdict('{"verdict": "incorrect", "reason": "says "5" days"}')
+        assert out == {"verdict": "incorrect", "reason": 'says "5" days'}
 
-    def test_garbage(self):
-        assert parse_verdict("no idea")["verdict"] == "error"
+    @pytest.mark.parametrize("reply", [
+        "The answer is not correct.", "Partially correct: misses the date.", "correct", "", None,
+        '{"verdict": "correct"} no wait {"verdict": "incorrect"}', '{"verdict": "mostly correct"}',
+        '{"verdict": "correct|partial|incorrect|no_answer"}'])
+    def test_never_guesses(self, reply):
+        assert parse_verdict(reply)["verdict"] == "error"
 
 
 class TestSpecs:
@@ -44,20 +50,43 @@ class TestSpecs:
         assert llm.model == "my-model" and llm.base_url == "http://box:8000/v1"
 
 
+def _g(verdict=None, value=None, s=1.0):
+    return {"gen": {"m": {"answer": "a", "answer_s": s, **({"verdict": verdict} if verdict else {}),
+                          **({"value": value} if value else {})}}}
+
+
 def test_aggregate_generation():
-    rows = [
-        {"gen": {"m": {"answer": "a", "answer_s": 1.0, "verdict": "correct", "needle_hit": True}}},
-        {"gen": {"m": {"answer": "b", "answer_s": 3.0, "verdict": "partial", "needle_hit": False}}},
-        {"gen": {"m": {"answer": "c", "answer_s": 2.0, "verdict": "no_answer"}}},
-        {"gen": {"m": {"error": "Timeout", "answer_s": 9.0}}},
-        {"gen": {}},
-    ]
-    out = aggregate_generation(rows, "m")
-    assert out["n"] == 4 and out["errors"] == 1 and out["n_judged"] == 3
-    assert out["judge_score"] == 0.5          # (1 + 0.5 + 0) / 3
-    assert out["correct"] == round(1 / 3, 3)
-    assert out["needle_accuracy"] == 0.5
-    assert out["answer_s_p50"] == 2.0         # errors excluded from latency
+    rows = [_g("correct", "hit", 1.0), _g("partial", "miss", 3.0), _g("no_answer", "unclear", 2.0),
+            _g("incorrect", None, 5.0)]
+    out = aggregate_generation(rows, "m", judged=True)
+    assert (out["n"], out["complete"], out["errors"], out["judge_errors"]) == (4, True, 0, 0)
+    assert out["judge_score"] == 0.375 and "judge_score_range" not in out
+    assert [out[k] for k in ("correct", "partial", "incorrect", "no_answer")] == [0.25] * 4
+    assert (out["n_value"], out["value_hit"], out["value_miss"], out["value_unclear"]) == (3, .333, .333, .333)
+    assert out["answer_s_p50"] == 2.5 and out["answer_s_p95"] == 4.7 and out["disagreements"] == 0
+
+
+@pytest.mark.parametrize("failed,errors,judge_errors", [
+    ({"gen": {"m": {"error": "Timeout"}}}, 1, 0), (_g("error"), 0, 1), (_g(), 0, 1), ({"gen": {}}, 1, 0)])
+def test_a_failed_call_means_no_score_not_a_better_one(failed, errors, judge_errors):
+    out = aggregate_generation([_g("correct"), failed], "m", judged=True)
+    assert out["complete"] is False and out["judge_score"] is None and out["correct"] is None
+    assert out["judge_score_range"] == [0.5, 1.0]
+    assert (out["errors"], out["judge_errors"]) == (errors, judge_errors)
+
+
+def test_without_a_judge_only_failed_answers_make_it_incomplete():
+    assert aggregate_generation([_g(value="hit")], "m", judged=False)["complete"] is True
+    out = aggregate_generation([_g(value="hit"), {"gen": {"m": {"error": "x"}}}], "m", judged=False)
+    assert out["judge_errors"] == 0
+    assert out["complete"] is False and out["value_hit"] is None and "judge_score_range" not in out
+    assert aggregate_generation([], "m", judged=False)["complete"] is False
+
+
+def test_judge_and_value_check_disagreements_are_counted():
+    rows = [_g("incorrect", "hit"), _g("no_answer", "hit"), _g("correct", "miss"),
+            _g("partial", "hit"), _g("correct", "unclear"), _g("incorrect", "miss")]
+    assert aggregate_generation(rows, "m", judged=True)["disagreements"] == 3
 
 
 class _FakeClient:
@@ -108,3 +137,43 @@ def test_openai_does_not_retry_bad_request(fake_http):
     with pytest.raises(httpx.HTTPStatusError):
         OpenAILLM(model="m").generate("s", "u")
     assert len(fake_http.calls) == 1
+
+
+def _reply(content="ok", **choice):
+    return 200, {"choices": [{"message": {"content": content}, **choice}]}
+
+
+@pytest.mark.parametrize("reason", ["length", "content_filter"])
+def test_cut_off_answer_raises_only_when_strict(fake_http, reason):
+    fake_http.responses = [_reply("half an ans", finish_reason=reason)] * 2
+    llm = OpenAILLM(model="m")
+    assert llm.generate("s", "u") == "half an ans"
+    llm.strict = True
+    with pytest.raises(IncompleteAnswer):
+        llm.generate("s", "u")
+
+
+def test_error_inside_a_200_is_retried(fake_http):
+    fake_http.responses = [(200, {"error": {"code": 502}}), _reply(finish_reason="stop")]
+    llm = OpenAILLM(model="m")
+    llm.strict = True
+    assert llm.generate("s", "u") == "ok"
+
+
+def test_ollama_cut_off_and_options(monkeypatch, fake_http):
+    fake_http.responses = [(200, {"message": {"content": "x"}, "done_reason": "length"}),
+                           (200, {"message": {"content": "x"}, "done_reason": "stop"})]
+    llm = build_eval_llm("ollama:llama3.2:3b")
+    with pytest.raises(IncompleteAnswer):
+        llm.generate("s", "u")
+    assert llm.generate("s", "u") == "x"
+    assert fake_http.calls[0][1]["options"]["temperature"] == 0
+
+
+def test_eval_models_are_strict_with_temperature_zero(monkeypatch, fake_http):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    for spec in ("openrouter:a/b", "compat:m@http://box/v1"):
+        fake_http.calls, fake_http.responses = [], [_reply()]
+        llm = build_eval_llm(spec)
+        llm.generate("s", "u")
+        assert llm.strict and _FakeClient.calls[-1][1]["temperature"] == 0

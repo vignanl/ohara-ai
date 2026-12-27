@@ -28,17 +28,30 @@ def is_local(spec: str) -> bool:
 
 
 def build_eval_llm(spec: str) -> LLM:
+    """
+    The model named by spec, set up for measuring: cut-off answers raise instead of being
+    graded, and temperature is 0 so runs repeat as closely as the provider allows. `openai:`
+    gets no temperature because its reasoning models reject the field.
+    """
+    llm = _build(spec)
+    llm.strict = True
+    return llm
+
+
+def _build(spec: str) -> LLM:
     from ohara.llm.openai import OpenAILLM
 
     provider, model = parse_spec(spec)
     if provider == "ollama":
         from ohara.llm.ollama import OllamaLLM
-        return OllamaLLM(model=model, base_url=os.getenv("OHARA_OLLAMA_BASE_URL", "http://localhost:11434"))
+        return OllamaLLM(model=model, base_url=os.getenv("OHARA_OLLAMA_BASE_URL", "http://localhost:11434"),
+                         timeout=600.0, options={"temperature": 0, "seed": 0})
     if provider == "openrouter":
         key = os.getenv("OPENROUTER_API_KEY", "")
         if not key:
             raise SystemExit("OPENROUTER_API_KEY is not set (put it in .env)")
-        return OpenAILLM(api_key=key, model=model, base_url=OPENROUTER_URL)
+        return OpenAILLM(api_key=key, model=model, base_url=OPENROUTER_URL,
+                         options={"temperature": 0})
     if provider == "openai":
         key = os.getenv("OHARA_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
         if not key:
@@ -48,5 +61,6 @@ def build_eval_llm(spec: str) -> LLM:
         name, at, base = model.rpartition("@")
         if not at:
             raise ValueError("compat spec needs <model>@<base_url>")
-        return OpenAILLM(api_key=os.getenv("OHARA_OPENAI_API_KEY", ""), model=name, base_url=base)
+        return OpenAILLM(api_key=os.getenv("OHARA_OPENAI_API_KEY", ""), model=name, base_url=base,
+                         options={"temperature": 0})
     raise ValueError(f"unknown provider {provider!r} in {spec!r}")

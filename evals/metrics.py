@@ -150,22 +150,45 @@ def aggregate(rows: list[dict]) -> dict:
 JUDGE_SCORE = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0, "no_answer": 0.0}
 
 
-def aggregate_generation(rows: list[dict], spec: str) -> dict:
-    """Answer quality of one model over rows whose row["gen"][spec] was filled by run_eval."""
-    gens = [r["gen"][spec] for r in rows if spec in r.get("gen", {})]
+def aggregate_generation(rows: list[dict], spec: str, judged: bool) -> dict:
+    """
+    Answer quality of one model over rows whose row["gen"][spec] was filled by run_eval.
+
+    A call that failed for good (model or judge) is neither right nor wrong, so the model gets
+    no score at all: `complete` is False and `judge_score_range` says what the score would be
+    if every failed one were wrong, or right.
+    """
+    gens = [r["gen"].get(spec, {"error": "never ran"}) for r in rows]
+    n = len(gens)
     ok = [g for g in gens if not g.get("error")]
-    judged = [g for g in ok if g.get("verdict") in JUDGE_SCORE]
-    needled = [g for g in ok if g.get("needle_hit") is not None]
+    graded = [g for g in ok if g.get("verdict") in JUDGE_SCORE]
+    failed = n - len(graded if judged else ok)
+    complete = n > 0 and failed == 0
+    values = [g["value"] for g in ok if g.get("value")]
+    points = sum(JUDGE_SCORE[g["verdict"]] for g in graded)
+    scored = judged and complete
     out = {
-        "n": len(gens),
-        "errors": len(gens) - len(ok),
-        "n_judged": len(judged),
-        "judge_score": round(sum(JUDGE_SCORE[g["verdict"]] for g in judged) / len(judged), 3)
-        if judged else None,
-        **{v: _rate(g["verdict"] == v for g in judged) for v in JUDGE_SCORE},
-        "needle_accuracy": _rate(g["needle_hit"] for g in needled),
+        "n": n,
+        "complete": complete,
+        "errors": n - len(ok),
+        "judge_errors": len(ok) - len(graded) if judged else 0,
+        "judge_score": round(points / n, 3) if scored else None,
+        **({"judge_score_range": [round(points / n, 3), round((points + failed) / n, 3)]}
+           if judged and n and not complete else {}),
+        **{v: _rate(g["verdict"] == v for g in graded) if scored else None for v in JUDGE_SCORE},
+        "n_value": len(values),
+        **{f"value_{v}": _rate(x == v for x in values) if complete else None
+           for v in ("hit", "miss", "unclear")},
+        # Judge and value check contradict each other: one of them is wrong, so read these
+        "disagreements": sum(disagrees(g) for g in ok),
         "answer_s_p50": percentile([g["answer_s"] for g in ok], 50),
         "answer_s_p95": percentile([g["answer_s"] for g in ok], 95),
     }
     return {k: (round(v, 2) if isinstance(v, float) and k.endswith(("_p50", "_p95")) else v)
             for k, v in out.items()}
+
+
+def disagrees(g: dict) -> bool:
+    """The value is right but the judge says wrong, or the value is absent but the judge says correct."""
+    return (g.get("value"), g.get("verdict")) in {
+        ("hit", "incorrect"), ("hit", "no_answer"), ("miss", "correct")}

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from evals.metrics import alnum, is_weak
@@ -31,7 +32,17 @@ class Dataset:
     name: str
     docs_dir: Path
     questions: list[Question]
+    expected: int           # questions the source has; a run stops if any went missing
     excluded: list[dict] = field(default_factory=list)   # {"id", "reason"}
+
+
+def fingerprint(ds: Dataset) -> str:
+    """Hash of the documents, questions and labels: runs with different ones don't compare."""
+    h = hashlib.sha256()
+    for p in sorted(ds.docs_dir.iterdir()):
+        h.update(p.name.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    h.update(json.dumps([asdict(q) for q in ds.questions], sort_keys=True).encode())
+    return h.hexdigest()[:12]
 
 
 def load_personal_in() -> Dataset:
@@ -49,7 +60,7 @@ def load_personal_in() -> Dataset:
             ambiguous=q.get("ambiguous", False),
             reference=q["answer"],
         ))
-    return Dataset("personal_in", root / "documents", questions)
+    return Dataset("personal_in", root / "documents", questions, expected=57)
 
 
 def _sentences(answer: str, min_len: int = 20) -> list[str]:
@@ -133,4 +144,4 @@ def load_emanual(work_dir: Path, data_dir: Path = DEFAULT_EMANUAL_DIR) -> Datase
             questions.append(Question(qid, row["question"], [needle] if needle else [], gold, group,
                                       weak=needle is None, reference=row["answer"].strip()))
 
-    return Dataset("emanual", docs_dir, questions, excluded)
+    return Dataset("emanual", docs_dir, questions, expected=100, excluded=excluded)

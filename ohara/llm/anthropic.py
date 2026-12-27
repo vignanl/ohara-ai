@@ -1,4 +1,4 @@
-from ohara.llm.base import LLM
+from ohara.llm.base import LLM, IncompleteAnswer
 
 
 class AnthropicLLM(LLM):
@@ -14,4 +14,6 @@ class AnthropicLLM(LLM):
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
         )
+        if self.strict and message.stop_reason != "end_turn":
+            raise IncompleteAnswer(f"{self.model}: stopped early ({message.stop_reason})")
         return message.content[0].text

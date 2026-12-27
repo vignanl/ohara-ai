@@ -6,11 +6,9 @@ context, so it grades correctness, not faithfulness. One fixed judge model per c
 a judge from the same family as a candidate may favour it, so the judge is recorded with
 every run and can be swapped (--judge).
 """
-import json
 import re
 
 VERDICTS = ("correct", "partial", "incorrect", "no_answer")
-SCORE = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0, "no_answer": 0.0}
 
 JUDGE_SYSTEM = "You grade answers from a document question-answering system. Reply with JSON only."
 
@@ -34,23 +32,24 @@ Grade the candidate against the reference.
 Return exactly: {{"verdict": "correct|partial|incorrect|no_answer", "reason": "<one short sentence>"}}"""
 
 
+_VERDICT_FIELD = re.compile(r'"verdict"\s*:\s*"([^"]*)"', re.I)
+
+
 def parse_verdict(text: str) -> dict:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if m:
-        try:
-            obj = json.loads(m.group(0))
-            v = str(obj.get("verdict", "")).strip().lower()
-            if v in VERDICTS:
-                return {"verdict": v, "reason": str(obj.get("reason", ""))[:300]}
-        except json.JSONDecodeError:
-            pass
-    low = (text or "").lower()
-    for v in ("no_answer", "incorrect", "partial", "correct"):   # "correct" last: substring of others
-        if f'"{v}"' in low or re.search(rf"\b{v}\b", low):
-            return {"verdict": v, "reason": "unparsed judge output"}
-    return {"verdict": "error", "reason": (text or "")[:300]}
+    """
+    Only an explicit "verdict" field counts. Prose is never interpreted ("The answer is not
+    correct" contains "correct"), and two different verdicts in one reply are an error.
+    """
+    text = text or ""
+    found = {v.strip().lower() for v in _VERDICT_FIELD.findall(text)}
+    if len(found) != 1 or not found <= set(VERDICTS):
+        return {"verdict": "error", "reason": f"unreadable judge reply: {text[:250]}"}
+    reason = re.search(r'"reason"\s*:\s*"(.*)"', text, re.S)
+    return {"verdict": found.pop(), "reason": reason.group(1)[:300] if reason else ""}
 
 
 def judge(llm, question: str, reference: str, answer: str) -> dict:
+    if not answer.strip():
+        return {"verdict": "no_answer", "reason": "empty answer"}
     prompt = JUDGE_TEMPLATE.format(question=question, reference=reference, answer=answer)
     return parse_verdict(llm.generate(JUDGE_SYSTEM, prompt))

@@ -35,7 +35,9 @@ GEN_COLS = [
     ("partial", "Partial"),
     ("incorrect", "Wrong"),
     ("no_answer", "NoAns"),
-    ("needle_accuracy", "Needle"),
+    ("value_hit", "Value"),
+    ("value_unclear", "Unclear"),
+    ("disagreements", "Disagr"),
     ("answer_s_p50", "Ans s"),
 ]
 
@@ -89,8 +91,10 @@ def print_generation(rows: list[dict]) -> None:
             s = m.get("unambiguous", m["overall"])
             lead = (f"{r['timestamp'][:10]:<11} {r['dataset']:<12} {(gen.get('judge') or '-')[-28:]:<28}"
                     if i == 0 else " " * 52)
-            print(f"{lead} {spec[-40:]:<40} {s['n']:>3}" + "".join(f"{_fmt(s.get(k)):>8}" for k, _ in GEN_COLS))
-    print("\nScore = judge mean (correct 1, partial 0.5); Needle = answer contains the exact gold value."
+            print(f"{lead} {spec[-40:]:<40} {s['n']:>3}" + "".join(f"{_fmt(s.get(k)):>8}" for k, _ in GEN_COLS)
+                  + ("" if s.get("complete", True) else "  INCOMPLETE"))
+    print("\nScore = judge mean (correct 1, partial 0.5); Value = answer gives the exact gold value;"
+          "\nUnclear = code could not tell; Disagr = judge and value check contradict (read those answers)."
           "\nAns s = median answer latency: cloud models are timed over the network, not comparable with local.")
 
 

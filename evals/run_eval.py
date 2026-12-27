@@ -33,13 +33,16 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from evals.datasets import EVALS_DIR, REPO_ROOT, Dataset, Question, load_emanual, load_personal_in
 from concurrent.futures import ThreadPoolExecutor
 
+from evals.controls import ControlFailure, check_dataset, check_judge, check_scoring
+from evals.datasets import (EVALS_DIR, REPO_ROOT, Dataset, Question, fingerprint, load_emanual,
+                            load_personal_in)
 from evals.judge import judge as judge_answer
 from evals.llms import build_eval_llm, is_local
-from evals.metrics import (BUDGETS, aggregate, aggregate_generation, answer_end_token, doc_rank,
-                           find_needle)
+from evals.metrics import (BUDGETS, aggregate, aggregate_generation, answer_end_token, disagrees,
+                           doc_rank)
+from evals.values import check_value
 
 RESULTS_FILE = EVALS_DIR / "results.jsonl"
 RUNS_DIR = EVALS_DIR / "runs"
@@ -57,6 +60,52 @@ def _code_dirty() -> bool:
     """Uncommitted changes, ignoring the results log that every run appends to."""
     out = _git("status", "--porcelain", "--", ".", ":(exclude)evals/results.jsonl")
     return bool(out)
+
+
+def require_recordable() -> None:
+    """A recorded score must be traceable to the exact code that produced it."""
+    if not _git("rev-parse", "HEAD"):
+        raise ControlFailure("STOPPED: no git commit to record the scores against")
+    if _code_dirty():
+        raise ControlFailure("STOPPED: uncommitted changes. Commit them first, or use --limit for a "
+                             "test run that is not saved.\n" + _git("status", "--short"))
+
+
+def check_ingest(ds: Dataset, errors: list, indexed_names: set[str]) -> None:
+    """Every document loaded, and every question's answer is somewhere in the index."""
+    bad = [f"{Path(p).name}: {e}" for p, e in errors]
+    bad += [f"{q.id}: none of its documents was indexed ({', '.join(q.gold_docs)})"
+            for q in ds.questions if not indexed_names & set(q.gold_docs)]
+    if bad:
+        raise ControlFailure(f"STOPPED: {ds.name} was not fully indexed ({len(bad)} problems)\n  "
+                             + "\n  ".join(bad[:10]))
+
+
+ATTEMPTS = 3
+
+
+def with_retries(call):
+    """The call's result, trying again after any failure; the last failure is raised."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return call()
+        except Exception:
+            if attempt == ATTEMPTS:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def grade_answer(jllm, q: Question, answer: str) -> dict:
+    """The judge's verdict; an unreadable reply is asked for again. Never raises."""
+    def ask() -> dict:
+        out = judge_answer(jllm, q.question, q.reference, answer)
+        if out["verdict"] == "error":
+            raise ValueError(out["reason"])
+        return out
+    try:
+        return with_retries(ask)
+    except Exception as e:
+        return {"verdict": "error", "reason": f"{type(e).__name__}: {e}"[:300]}
 
 
 def _machine() -> dict:
@@ -152,17 +201,25 @@ def _answer_pipeline(qp, spec: str, config):
     from ohara.codegen.generator import TableCodeGenerator
 
     llm = build_llm(config) if spec == "server" else build_eval_llm(spec)
+    llm.strict = True   # a cut-off answer is a failed call, not an answer to grade
     return QueryPipeline(retrieval=qp.retrieval, memory=InMemoryConversationMemory(),
                          prompt_builder=PromptBuilder(), llm=llm,
                          code_gen=TableCodeGenerator(llm=llm))
 
 
 def generate_answers(ds: Dataset, rows, contexts, qp, config, specs, judge_spec, workers) -> None:
-    """Fill row["gen"][spec] for every model: answer, latency, needle hit, judge verdict."""
-    needle_scoring = ds.name != "emanual"   # emanual needles are copied paragraph prefixes
+    """Fill row["gen"][spec] for every model: answer, latency, value check, judge verdict."""
+    value_check = has_values(ds)
     by_id = {q.id: q for q in ds.questions}
     for row in rows:
         row["gen"] = {}
+
+    jllm = build_eval_llm(judge_spec) if judge_spec else None
+    judge_workers = parallel(judge_spec, workers) if judge_spec else 1
+    if jllm:   # before any answer is paid for
+        with ThreadPoolExecutor(judge_workers) as pool:
+            n = check_judge(ds, lambda q, answer: grade_answer(jllm, q, answer), pool.map)
+        print(f"   judge passed {n} answers with known grades", flush=True)
 
     for spec in specs:
         amp = _answer_pipeline(qp, spec, config)
@@ -171,17 +228,21 @@ def generate_answers(ds: Dataset, rows, contexts, qp, config, specs, judge_spec,
             row, (query_type, ctx) = rows[i], contexts[i]
             q = by_id[row["id"]]
             g: dict = {}
-            t0 = time.perf_counter()
+
+            def answer() -> tuple[str, float]:
+                t0 = time.perf_counter()   # per attempt: retries are not the model's latency
+                text = amp.generate_answer(q.question, query_type, ctx, f"eval-{q.id}")
+                return text, round(time.perf_counter() - t0, 2)
+
             try:
-                g["answer"] = amp.generate_answer(q.question, query_type, ctx, f"eval-{q.id}")
-            except Exception as e:   # one failed call must not sink a 30-minute run
+                g["answer"], g["answer_s"] = with_retries(answer)
+            except Exception as e:   # kept, and the model's result is marked incomplete
                 g["error"] = f"{type(e).__name__}: {e}"[:300]
-            g["answer_s"] = round(time.perf_counter() - t0, 2)
-            if "answer" in g and needle_scoring and not q.weak:
-                g["needle_hit"] = find_needle(g["answer"], q.needles) is not None
+            if "answer" in g and value_check and not q.weak:
+                g["value"] = check_value(g["answer"], q.needles, q.question)
             row["gen"][spec] = g
 
-        n_workers = 1 if spec == "server" or is_local(spec) else workers
+        n_workers = parallel(spec, workers)
         print(f"   generating with {spec} ({n_workers} parallel)", flush=True)
         with ThreadPoolExecutor(n_workers) as pool:
             list(pool.map(one, range(len(rows))))
@@ -189,26 +250,35 @@ def generate_answers(ds: Dataset, rows, contexts, qp, config, specs, judge_spec,
         if errs:
             print(f"   {errs} errors, e.g. {next(r['gen'][spec]['error'] for r in rows if r['gen'][spec].get('error'))}")
 
-    if not judge_spec:
+    if not jllm:
         return
-    jllm = build_eval_llm(judge_spec)
     jobs = [(r, spec) for r in rows for spec in specs if "answer" in r["gen"][spec]]
     print(f"   judging {len(jobs)} answers with {judge_spec}", flush=True)
 
     def grade(job) -> None:
         row, spec = job
         q = by_id[row["id"]]
-        try:
-            row["gen"][spec].update(judge_answer(jllm, q.question, q.reference, row["gen"][spec]["answer"]))
-        except Exception as e:
-            row["gen"][spec].update({"verdict": "error", "reason": f"{type(e).__name__}: {e}"[:300]})
+        g = row["gen"][spec]
+        g.update(grade_answer(jllm, q, g["answer"]))
+        g["disagrees"] = disagrees(g)
 
-    with ThreadPoolExecutor(1 if is_local(judge_spec) else workers) as pool:
+    with ThreadPoolExecutor(judge_workers) as pool:
         list(pool.map(grade, jobs))
 
 
+def parallel(spec: str, workers: int) -> int:
+    """Local models answer one at a time; cloud models in parallel."""
+    return 1 if spec == "server" or is_local(spec) else workers
+
+
+def has_values(ds: Dataset) -> bool:
+    """emanual answers are paragraphs: there is no single value to look for."""
+    return ds.name != "emanual"
+
+
 def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: str, work: Path,
-                workers: int = 8, smoke: bool = False) -> dict:
+                workers: int = 8, limit: int | None = None) -> dict:
+    """Index ds and score its questions; with `limit`, only the first few and nothing is recorded."""
     from ohara.config import SUPPORTED_EXTENSIONS, OharaConfig
     from ohara.sources.local import LocalFileSystemSource
 
@@ -217,14 +287,17 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
               "--judge")
         specs = []
 
+    check_scoring(ds, has_values(ds))
     config = OharaConfig.from_env()
     config.chroma_persist_dir = str(work / f"{ds.name}_chroma")
     config.sqlite_path = str(work / f"{ds.name}.db")
 
+    questions = ds.questions[:limit]
+
     # Stamp the code as it is when the run starts; a commit during the run must not count
     commit, dirty = _git("rev-parse", "--short", "HEAD"), _code_dirty()
 
-    print(f"\n== {ds.name}: {len(ds.questions)} questions"
+    print(f"\n== {ds.name}: {len(questions)} questions"
           + (f", {len(ds.excluded)} excluded" if ds.excluded else ""), flush=True)
     qp, make_ingestion = build_pipelines(config)
     count_tokens = _token_counter()
@@ -232,19 +305,20 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
     t0 = time.perf_counter()
     stats = make_ingestion(LocalFileSystemSource(str(ds.docs_dir), SUPPORTED_EXTENSIONS)).run()
     ingest_s = time.perf_counter() - t0
-    n_chunks = len(qp.retrieval.store.collection.get(include=[])["ids"])
-    print(f"   ingested {stats.indexed} docs -> {n_chunks} chunks in {ingest_s:.1f}s"
-          + (f" ({len(stats.errors)} errors)" if stats.errors else ""), flush=True)
+    stored = qp.retrieval.store.collection.get(include=["metadatas"])
+    n_chunks = len(stored["ids"])
+    check_ingest(ds, stats.errors, {Path(m.get("source_path", "")).name for m in stored["metadatas"]})
+    print(f"   ingested {stats.indexed} docs -> {n_chunks} chunks in {ingest_s:.1f}s", flush=True)
 
     qp.retrieve_context("warm up the embedder and reranker")   # keep model load out of timings
 
     rows, contexts = [], []
-    for i, q in enumerate(ds.questions, 1):
+    for i, q in enumerate(questions, 1):
         row, query_type, ctx = evaluate_question(q, qp, count_tokens)
         rows.append(row)
         contexts.append((query_type, ctx))
-        if i % 10 == 0 or i == len(ds.questions):
-            print(f"   {i}/{len(ds.questions)}", flush=True)
+        if i % 10 == 0 or i == len(questions):
+            print(f"   {i}/{len(questions)}", flush=True)
 
     if specs:
         generate_answers(ds, rows, contexts, qp, config, specs, judge_spec, workers)
@@ -255,6 +329,7 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
         "harness": HARNESS_VERSION,
         "system": "ohara",
         "dataset": ds.name,
+        "dataset_hash": fingerprint(ds),
         "run_label": label,
         "git_commit": commit,
         "git_dirty": dirty,
@@ -282,8 +357,8 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
             "judge": judge_spec,
             "models": {
                 spec: {
-                    "overall": aggregate_generation(rows, spec),
-                    **({"unambiguous": aggregate_generation(unamb, spec)} if len(unamb) < len(rows) else {}),
+                    "overall": aggregate_generation(rows, spec, bool(judge_spec)),
+                    **({"unambiguous": aggregate_generation(unamb, spec, bool(judge_spec))} if len(unamb) < len(rows) else {}),
                 }
                 for spec in specs
             },
@@ -295,7 +370,7 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
     with open(detail, "w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    if not smoke:
+    if not limit:
         with open(RESULTS_FILE, "a") as f:
             f.write(json.dumps(summary, ensure_ascii=False) + "\n")
     summary["_detail_file"] = str(detail)
@@ -321,12 +396,15 @@ def print_summary(s: dict) -> None:
     if gen:
         slice_name = "unambiguous" if any("unambiguous" in m for m in gen["models"].values()) else "overall"
         print(f"\nanswer quality ({slice_name} questions; judge: {gen['judge'] or 'none'})")
-        gcols = ["judge_score", "correct", "partial", "incorrect", "no_answer", "needle_accuracy",
-                 "errors", "answer_s_p50"]
+        gcols = ["judge_score", "correct", "partial", "incorrect", "no_answer", "value_hit",
+                 "value_unclear", "disagreements", "answer_s_p50"]
         print(f"{'model':<44}" + "".join(f"{c[:11]:>12}" for c in gcols))
         for spec, m in gen["models"].items():
             mm = m.get(slice_name, m["overall"])
             print(f"{spec[:44]:<44}" + "".join(f"{str(mm.get(c)):>12}" for c in gcols))
+            if not mm["complete"]:
+                print(f"  INCOMPLETE: {mm['errors']} answers and {mm['judge_errors']} grades failed, so no "
+                      f"score; it would be between {mm.get('judge_score_range')}")
     print(f"per-question detail: {s['_detail_file']}")
 
 
@@ -344,6 +422,8 @@ def main() -> None:
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.WARNING)
+    if not args.limit:
+        require_recordable()
     specs = (["server"] if args.generate else []) + args.llm
     for spec in specs + ([args.judge] if args.judge else []):
         if spec != "server":
@@ -356,10 +436,10 @@ def main() -> None:
         if args.dataset in ("emanual", "all"):
             datasets.append(load_emanual(work))
         for ds in datasets:
-            if args.limit:
-                ds.questions = ds.questions[:args.limit]
+            check_dataset(ds)
+        for ds in datasets:
             print_summary(run_dataset(ds, specs, args.judge, args.label, work, args.workers,
-                                      smoke=bool(args.limit)))
+                                      args.limit))
 
 
 if __name__ == "__main__":
