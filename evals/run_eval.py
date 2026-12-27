@@ -43,7 +43,7 @@ from evals.metrics import (BUDGETS, aggregate, aggregate_generation, answer_end_
 
 RESULTS_FILE = EVALS_DIR / "results.jsonl"
 RUNS_DIR = EVALS_DIR / "runs"
-HARNESS_VERSION = 2
+HARNESS_VERSION = 3   # 3: corrected gold labels and answer matching (evals/README.md, "Harness versions")
 
 
 def _git(*args: str) -> str:
@@ -121,16 +121,17 @@ def evaluate_question(q: Question, qp, count_tokens) -> tuple[dict, str, list]:
         "id": q.id,
         "group": q.group,
         "question": q.question,
-        "gold_doc": q.gold_doc,
+        "gold_docs": q.gold_docs,
         "weak": q.weak,
         "ambiguous": q.ambiguous,
         "query_type": query_type,
         "retrieval_ms": round(retrieval_ms, 1),
-        "doc_rank": doc_rank(names, q.gold_doc),
-        "doc_rank_vector": doc_rank(vec_names, q.gold_doc),
-        "doc_in_candidates": q.gold_doc in cand_names,
+        "doc_rank": doc_rank(names, q.gold_docs),
+        "doc_rank_vector": doc_rank(vec_names, q.gold_docs),
+        "doc_in_candidates": doc_rank(cand_names, q.gold_docs) is not None,
         "n_candidates": len(cand),
-        "answer_end_token": answer_end_token(texts, q.needles, count_tokens),
+        "answer_end_token": answer_end_token(texts, q.needles, count_tokens,
+                                             [n in q.gold_docs for n in names]),
         "context_tokens": sum(count_tokens(t) for t in texts),
         "context": [
             {"doc": n, "chunk_type": c.chunk.metadata.get("chunk_type"),
@@ -220,6 +221,9 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
     config.chroma_persist_dir = str(work / f"{ds.name}_chroma")
     config.sqlite_path = str(work / f"{ds.name}.db")
 
+    # Stamp the code as it is when the run starts; a commit during the run must not count
+    commit, dirty = _git("rev-parse", "--short", "HEAD"), _code_dirty()
+
     print(f"\n== {ds.name}: {len(ds.questions)} questions"
           + (f", {len(ds.excluded)} excluded" if ds.excluded else ""), flush=True)
     qp, make_ingestion = build_pipelines(config)
@@ -252,8 +256,8 @@ def run_dataset(ds: Dataset, specs: list[str], judge_spec: str | None, label: st
         "system": "ohara",
         "dataset": ds.name,
         "run_label": label,
-        "git_commit": _git("rev-parse", "--short", "HEAD"),
-        "git_dirty": _code_dirty(),
+        "git_commit": commit,
+        "git_dirty": dirty,
         "machine": _machine(),
         "config": {
             k: v for k, v in dataclasses.asdict(config).items()

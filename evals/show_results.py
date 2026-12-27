@@ -6,7 +6,9 @@ Show saved eval runs from evals/results.jsonl.
     python -m evals.show_results --last 5
     python -m evals.show_results --dataset personal_in
 
-Harness v2 runs (evals/run_eval.py) go through the real ingest and query pipeline.
+Runs of evals/run_eval.py (harness v2 and later) go through the real ingest and query
+pipeline. Only the newest harness version is shown: v3 corrected the gold labels, so its
+scores are not comparable with v2 (--all lists both).
 Harness v1 runs (May 2026, eval_retrieval.py / eval_khoj.py) used a standalone chunker
 and dropped questions whose answer crossed a chunk boundary. They are listed separately
 and are not comparable with v2 numbers.
@@ -104,11 +106,13 @@ def print_v1(rows: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--last", type=int, help="only the N most recent v2 runs")
+    ap.add_argument("--all", action="store_true", help="also list runs of older harness versions (not comparable)")
     ap.add_argument("--dataset", help="personal_in | emanual")
     args = ap.parse_args()
 
     rows = load()
-    v2 = [r for r in rows if r.get("harness", 1) >= 2]
+    current = max((r.get("harness", 1) for r in rows), default=1)
+    v2 = [r for r in rows if r.get("harness", 1) >= 2 and (args.all or r["harness"] == current)]
     v1 = [r for r in rows if r.get("harness", 1) < 2]
     if args.dataset:
         v2 = [r for r in v2 if r["dataset"] == args.dataset]
@@ -118,7 +122,7 @@ def main() -> None:
         print_v2(v2)
         print_generation(v2)
     else:
-        print("No harness v2 runs yet: python -m evals.run_eval")
+        print("No runs yet: python -m evals.run_eval")
     if v1 and not args.dataset:
         print_v1(v1)
 

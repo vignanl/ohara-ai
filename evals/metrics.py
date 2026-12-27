@@ -8,7 +8,7 @@ contains every answer. Ohara is instead scored on what the LLM actually receives
                       answer ends. Hit@B means the answer survives if the context is
                       cut to B tokens. Precise ranking and tight chunks score well;
                       bloated chunks push the answer past the budget.
-    doc_rank          1-based rank of the first chunk from the gold document.
+    doc_rank          1-based rank of the first chunk from a gold document.
 
 Answers are matched on letters and digits only ("Rs. 42,315.60" == "Rs 42315.60"),
 so formatting differences between a PDF, a table cell and the label don't matter.
@@ -16,6 +16,7 @@ so formatting differences between a PDF, a table cell and the label don't matter
 from __future__ import annotations
 
 import math
+import re
 from typing import Callable, Iterable, Sequence
 
 _ALNUM = set("0123456789abcdefghijklmnopqrstuvwxyz")
@@ -31,7 +32,12 @@ def is_weak(needles: Iterable[str], min_len: int = 5) -> bool:
 
 
 def _digit_continues(text: str, i: int, step: int) -> bool:
-    """Is the number at text[i] continued by more digits in direction `step` (e.g. 2,000 -> 20,000)?"""
+    """
+    Is the number at text[i] continued by more digits in direction `step` (e.g. 2,000 -> 20,000)?
+    Zero paise don't count: "33,571.00" is 33,571.
+    """
+    if step > 0 and re.match(r"\.0+(?![\d,]|\.\d)", text[i + 1:i + 12]):
+        return False
     j = i + step
     if 0 <= j < len(text) and text[j].isdigit():
         return True
@@ -68,21 +74,28 @@ def find_needle(text: str, needles: Iterable[str]) -> tuple[int, int] | None:
 
 
 def answer_end_token(
-    texts: Sequence[str], needles: Sequence[str], count_tokens: Callable[[str], int]
+    texts: Sequence[str], needles: Sequence[str], count_tokens: Callable[[str], int],
+    is_gold: Sequence[bool] | None = None,
 ) -> int | None:
-    """Token offset, within the concatenated context, at which the first answer occurrence ends."""
+    """
+    Token offset, within the concatenated context, at which the first answer occurrence ends.
+    With `is_gold`, only those texts can hold it: "Rs. 5,00,000" in someone else's policy is
+    not the answer.
+    """
     before = 0
-    for t in texts:
-        hit = find_needle(t, needles)
+    for i, t in enumerate(texts):
+        hit = find_needle(t, needles) if is_gold is None or is_gold[i] else None
         if hit is not None:
             return before + count_tokens(t[: hit[1]])
         before += count_tokens(t)
     return None
 
 
-def doc_rank(doc_names: Sequence[str], gold: str) -> int | None:
+def doc_rank(doc_names: Sequence[str], gold: Iterable[str]) -> int | None:
+    """1-based rank of the first chunk that comes from any of the gold documents."""
+    gold = set(gold)
     for i, name in enumerate(doc_names, 1):
-        if name == gold:
+        if name in gold:
             return i
     return None
 
