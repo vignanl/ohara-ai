@@ -53,7 +53,7 @@ class OharaConfig:
     max_read_tokens: int = 2000         # small2big: longest page or section read as one unit
     search_unit_words: int = 120        # small2big: size of a search unit
     context_budget_tokens: int = 4000   # small2big: most tokens of document text per answer
-    keyword_top_k: int = 0              # small2big: BM25 keyword hits added to the vector hits, 0 = off
+    keyword_top_k: int = 10             # small2big: BM25 keyword hits added to the vector hits, 0 = off
 
     reranker_device: str = "cpu"        # cpu | mps | cuda | auto
     reranker_model: str = "BAAI/bge-reranker-base"   # HF cross-encoder id, or "none"
@@ -95,7 +95,7 @@ class OharaConfig:
             max_read_tokens=int(os.getenv("OHARA_MAX_READ_TOKENS", "2000")),
             search_unit_words=int(os.getenv("OHARA_SEARCH_UNIT_WORDS", "120")),
             context_budget_tokens=int(os.getenv("OHARA_CONTEXT_BUDGET", "4000")),
-            keyword_top_k=int(os.getenv("OHARA_KEYWORD_TOP_K", "0")),
+            keyword_top_k=int(os.getenv("OHARA_KEYWORD_TOP_K", "10")),
             reranker_device=os.getenv("OHARA_RERANKER_DEVICE", "cpu"),
             reranker_model=os.getenv("OHARA_RERANKER_MODEL", "BAAI/bge-reranker-base"),
             reranker_max_length=int(os.getenv("OHARA_RERANKER_MAX_LENGTH", "0")),

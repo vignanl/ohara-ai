@@ -429,7 +429,8 @@ the read units. Counts of questions, off → on:
 | Search units reranked, mean | 30 → 32.4 | 30 → 33.2 |
 | Retrieval time, mean | 3.3 → 3.7 s | 1.8 → 2.0 s |
 
-A small gain for about 12% more retrieval time; two questions are not proof. It does not fix
+On by default since 2026-12-27: a small gain for about 12% more retrieval time; two
+questions are not proof. It does not fix
 q_0054: many units of the Star Health policy match its words better than the bank row does.
 
 ### Known problem: EManual gold labels

@@ -67,7 +67,7 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 2. **EnrichmentPipeline** — classifies the document (`payslip`, `invoice`, `contract`, `report`, `receipt`, `form`, `other`), extracts the first date, and extracts key phrases
 3. **Search small, read whole** (`OHARA_CHUNKING=small2big`, the default) — each document is split twice:
    - **Read units**, what the LLM reads: the whole document if it is up to 3,000 tokens (tables included), otherwise one unit per page or sheet; a page still over 2,000 tokens is split on headings. Tables are never split. Stored in SQLite.
-   - **Search units**, what is embedded and reranked: pieces of about 120 words cut from each read unit, with table rows written out as `header: value` text and a file and page label. Stored in ChromaDB, each pointing to its read unit.
+   - **Search units**, what is embedded and reranked: pieces of about 120 words cut from each read unit, with table rows written out as `header: value` text and a file and page label. Stored in ChromaDB and in an SQLite full-text index, each pointing to its read unit.
    - The older **tiered** mode (`OHARA_CHUNKING=tiered`) searches and reads the same chunk: whole document under 2,000 prose words, one chunk per page under 8,000, heading splits above.
 4. **SQLiteDocIndex** — writes a per-document sidecar record (tier, has_tables, page_count, category, doc_date, key_phrases) for fast SQL-based filtering without scanning ChromaDB
 
@@ -77,8 +77,8 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 
 | Type | Strategy | Examples |
 |---|---|---|
-| `lookup` | top-30 search units → rerank → their read units, up to 5 and 4,000 tokens | "What is my monthly premium?" |
-| `summary` | top-100 search units → rerank → read units within the budget, in document order | "Summarize this policy" |
+| `lookup` | top-30 search units by meaning + 10 by exact words (BM25) → rerank → their read units, up to 5 and 4,000 tokens | "What is my monthly premium?" |
+| `summary` | top-100 search units by meaning + 10 by exact words → rerank → read units within the budget, in document order | "Summarize this policy" |
 | `conversational` | No retrieval | "Thanks!", "Hello" |
 
 **Router 2 — synthesis path:**
@@ -165,6 +165,7 @@ OHARA_CHUNK_OVERLAP=64
 OHARA_CHUNKING=small2big
 OHARA_READ_WHOLE_TOKENS=3000   # documents up to this are read whole
 OHARA_CONTEXT_BUDGET=4000      # most tokens of document text per answer
+OHARA_KEYWORD_TOP_K=10         # exact-word (BM25) hits added to the vector hits, 0 = off
 
 # Tier thresholds (tiered mode only, counted in prose words)
 OHARA_TIER1_TOKENS=2000
