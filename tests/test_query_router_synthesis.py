@@ -190,3 +190,11 @@ def test_empty_calculation_falls_back_to_reading(output, read_text_instead):
     answer = pipeline.generate_answer("sum of all payments", "lookup", [chunk])
     assert (answer == "answer") is read_text_instead
     assert llm.generate.called is read_text_instead
+
+
+@pytest.mark.parametrize("build", ["build_user_prompt", "build_extractive_prompt", "build_descriptive_prompt"])
+def test_prompts_name_the_file_but_not_its_folders(build):
+    chunk = _make_chunk("text")
+    chunk.chunk.metadata["source_path"] = "/Users/someone/Private Folder/bill.pdf"
+    prompt = getattr(PromptBuilder(), build)("what is the fee?", [chunk], [])
+    assert "[Source: bill.pdf]" in prompt and "someone" not in prompt and "Private Folder" not in prompt

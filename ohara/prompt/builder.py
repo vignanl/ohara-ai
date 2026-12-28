@@ -1,3 +1,4 @@
+from pathlib import PurePath
 from typing import List
 from ohara.models import RankedChunk, Message
 
@@ -16,8 +17,9 @@ class PromptBuilder:
         )
 
     def _context_block(self, chunks: List[RankedChunk]) -> str:
+        # File name only: a full path would tell a cloud LLM the user's name and folders
         return "\n\n---\n\n".join(
-            f"[Source: {c.chunk.metadata.get('source_path', 'unknown')}]\n{c.chunk.text}"
+            f"[Source: {PurePath(c.chunk.metadata.get('source_path') or 'unknown').name}]\n{c.chunk.text}"
             for c in chunks
         )
 
