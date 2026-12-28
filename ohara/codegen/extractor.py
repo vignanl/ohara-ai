@@ -25,7 +25,7 @@ _AMOUNT = re.compile(
 # spending, or a stretch of time.
 _RECORDS = re.compile(
     r"\b(?:transactions|invoices|payments|bills|expenses|purchases|orders|deposits|withdrawals"
-    r"|transfers|debits|credits|refunds|receipts|entries|rows|deductions)\b"
+    r"|transfers|debits|credits|refunds|receipts|entries|rows)\b"
 )
 _OVER_TIME = re.compile(
     r"\b(?:(?:i|we) (?:\w+ )?(?:spend|spent|pay|paid|earn|earned|save|saved)|spending"

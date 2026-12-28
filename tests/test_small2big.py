@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from ohara.chunker.recursive import RecursiveTextChunker
 from ohara.chunker.small2big import SmallToBigSplitter, estimate_tokens
 from ohara.chunker.tiered import TieredChunker
@@ -11,6 +13,7 @@ from ohara.converters._utils import build_table_fence
 from ohara.converters.base import ConverterRegistry
 from ohara.models import Chunk, DocumentMeta, HybridDocument, HybridPage, RankedChunk
 from ohara.pipeline.ingest import IngestionPipeline
+from ohara.pipeline.query import QueryPipeline, _drop_weak_documents
 from ohara.pipeline.retrieve import RetrievalPipeline
 from ohara.store.read_units import SQLiteReadUnitStore
 from ohara.store.sqlite_index import SQLiteDocIndex
@@ -137,3 +140,48 @@ def test_ingest_and_sync_keep_both_stores_in_step(tmp_path):
     (docs / "note.txt").unlink()
     assert sync.sync().removed == 1
     assert store.chunks == {} and read_units.list_doc_ids() == set()
+
+
+def _ranked(*docs_and_scores):
+    return [_hit(f"u{i}", None, score, doc=doc) for i, (doc, score) in enumerate(docs_and_scores)]
+
+
+def _docs(units):
+    return [u.chunk.doc_id for u in units]
+
+
+def test_documents_far_below_the_best_one_are_left_out():
+    # "What is the total tax liability for Arjun?": the others' returns scored under 1%
+    units = _ranked(("arjun", 0.775), ("nandita", 0.007), ("priya", 0.004))
+    assert _docs(_drop_weak_documents(units)) == ["arjun"]
+    assert _drop_weak_documents([]) == []
+
+
+def test_a_weak_page_of_a_strong_document_is_kept():
+    units = _ranked(("policy", 0.9), ("bill", 0.02), ("policy", 0.001))
+    assert _docs(_drop_weak_documents(units)) == ["policy", "policy"]
+
+
+def test_a_comparison_keeps_both_documents():
+    # Measured for "Compare the premiums of Suresh and Kavitha"
+    units = _ranked(("suresh", 0.091), ("kavitha", 0.006))
+    assert _docs(_drop_weak_documents(units)) == ["suresh", "kavitha"]
+
+
+def test_raw_reranker_scores_are_left_alone():
+    for scores in ((8.1, 0.2), (-1.0, -9.0), (0.5, -3.0)):
+        units = _ranked(("a", scores[0]), ("b", scores[1]))
+        assert _drop_weak_documents(units) == units
+
+
+@pytest.mark.parametrize("query_type, kept", [("lookup", ["a"]), ("summary", ["a", "b"])])
+def test_only_lookups_leave_documents_out(query_type, kept):
+    units = _ranked(("a", 0.9), ("b", 0.001))
+
+    class Retrieval:
+        read_units = object()
+        def retrieve(self, *args, **kwargs): return units
+        def expand(self, hits, *args): return list(hits)
+
+    pipeline = QueryPipeline(retrieval=Retrieval(), memory=None, prompt_builder=None, llm=None)
+    assert _docs(pipeline._retrieve_small2big("q", query_type)) == kept

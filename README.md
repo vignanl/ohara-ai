@@ -77,7 +77,7 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 
 | Type | Strategy | Examples |
 |---|---|---|
-| `lookup` | top-30 search units by meaning + 10 by exact words (BM25) → rerank → their read units, up to 5 and 4,000 tokens | "What is my monthly premium?" |
+| `lookup` | top-30 search units by meaning + 10 by exact words (BM25) → rerank → their read units, up to 5 and 4,000 tokens, without documents that score under 5% of the best one | "What is my monthly premium?" |
 | `summary` | top-100 search units by meaning + 10 by exact words → rerank → read units within the budget, in document order | "Summarize this policy" |
 | `conversational` | No retrieval | "Thanks!", "Hello" |
 
@@ -316,7 +316,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (421 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (428 tests).
 
 ---
 
@@ -395,7 +395,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (421 tests, no external dependencies)
+├── tests/                # Unit tests (428 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py

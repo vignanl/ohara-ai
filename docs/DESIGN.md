@@ -193,6 +193,10 @@ Keep the rule for what the LLM reads; change what is searched. Each document is 
   the order of its best search unit, up to 5 units and `OHARA_CONTEXT_BUDGET` (4,000)
   estimated tokens. A unit that does not fit is skipped so a smaller one can still fit;
   the first is always kept. Summaries are put back in document order.
+- **Documents far below the best one are left out of lookups**: if a document's best page
+  scores under 5% of the top page, all its pages go. Search already ranked the right
+  person's tax return first (0.775 against 0.007), but the 3B model still answered from the
+  other one in the prompt. See "Leaving out weak documents" in section 9.
 - **Consistency**: ingest writes read units before vectors; folder sync deletes both with
   the document. Read units do not store the file path; it comes from the search unit, which
   sync updates when a file moves.
@@ -230,7 +234,7 @@ thresholds, which were set by reasoning, not tuned.
 
 | Type | Retrieval | Example |
 |---|---|---|
-| lookup | vector top 30 + 10 keyword hits → rerank → up to 5 read units, vector score ≥ 0.45 | "What is my monthly premium?" |
+| lookup | vector top 30 + 10 keyword hits → rerank → up to 5 read units, vector score ≥ 0.45, minus documents far below the best one | "What is my monthly premium?" |
 | summary | vector top 100 + 10 keyword hits → rerank → read units within the budget, score ≥ 0.35, restored to document order | "Summarise this policy" |
 | conversational (≤ 2 words or a greeting) | none | "Thanks!" |
 
@@ -461,6 +465,33 @@ the read units. Counts of questions, off → on:
 On by default since 2026-12-27: a small gain for about 12% more retrieval time; two
 questions are not proof. It does not fix
 q_0054: many units of the Star Health policy match its words better than the bank row does.
+
+### Leaving out weak documents (2026-12-29, 8 GB M1, llama3.2:3b, checked against known values)
+
+The small model sometimes answered about one person from another person's document, although
+the right one was ranked first. Compared on prompts from the same retrieval. "Hidden" is 12
+questions written before tuning and not used for it. The checker leaves some right answers
+as "unclear", so the counts read by hand are given where they differ.
+
+| | today | cut | cut + best page last |
+|---|---|---|---|
+| Hidden, person named (12) | 11 (12 by hand) | 12 | 11 (12 by hand) |
+| personal_in, unambiguous (39) | 36 (37 by hand) | 36 (38 by hand) | 38 (39 by hand) |
+| personal_in, ambiguous (18) | 13 | 12 | 8 |
+
+- **The cut is small but cheap.** It fixes one wrong answer of 39 (Arjun's tax liability,
+  taken from another person's return). One question is not proof; the shorter prompt is the
+  other reason to have it.
+- **Search scores are unchanged** (first / top 5: personal 50 / 57, EManual 74 / 92), and
+  the median prompt is about a quarter shorter: 3,712 → 2,799 tokens and 992 → 748.
+- **5% is a safe limit, not a tuned optimum.** On 157 questions it lost no needed document
+  or answer; 10% lost one. A comparison of two people keeps both, but one tested example
+  only narrowly (6.6%).
+- **Putting the best page last was rejected.** It fixes the remaining wrong answer (q_0014,
+  Kavitha's premium), but on questions that do not say whose document is meant, the model
+  then more often leaves the top-ranked document for another.
+- Labelling each page with its owner's name did not help on the tuning questions.
+- Not fixed: when a question fits several people, the model picks one without saying so.
 
 ## 10. Hardware tiers
 

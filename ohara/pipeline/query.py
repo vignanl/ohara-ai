@@ -28,6 +28,29 @@ STRATEGIES_SMALL2BIG: dict[QueryType, dict] = {
 }
 
 
+# Lookups: a document whose best page scores under this share of the top page is left out.
+# At 5% no needed page was lost on 157 benchmark questions; at 10% one was.
+MIN_DOCUMENT_SHARE = 0.05
+
+
+def _drop_weak_documents(units: list[RankedChunk]) -> list[RankedChunk]:
+    """
+    Leave out documents the reranker found all but irrelevant, so that a small LLM does not
+    answer from another person's tax return. A document is kept or dropped as a whole: a weak
+    page of a strong document may still hold the answer.
+
+    Only for rerankers that score from 0 to 1. A share of a raw, possibly negative, score
+    means nothing, so those are left alone.
+    """
+    if not all(0 <= u.rerank_score <= 1 for u in units):
+        return units
+    best: dict[str, float] = {}
+    for u in units:
+        best[u.chunk.doc_id] = max(best.get(u.chunk.doc_id, 0.0), u.rerank_score)
+    floor = MIN_DOCUMENT_SHARE * max(best.values(), default=0.0)
+    return [u for u in units if best[u.chunk.doc_id] >= floor]
+
+
 _NO_RESULT = {"", "nan", "none", "null", "[]", "{}", "series([], )"}
 
 
@@ -115,6 +138,8 @@ class QueryPipeline:
         )
         hits = [c for c in ranked if c.vector_score >= self._threshold(strategy)]
         units = self.retrieval.expand(hits, strategy["top_k_rerank"], self.context_budget_tokens)
+        if query_type == "lookup":
+            units = _drop_weak_documents(units)
         if query_type == "summary":
             # Read in document order: each document's units together, in page order
             first_seen: dict[str, int] = {}

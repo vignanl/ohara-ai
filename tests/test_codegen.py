@@ -136,7 +136,7 @@ class TestNeedsComputation:
         "How much TDS was deducted by my employer?",
         "What is the maximum loan amount?", "What is the minimum balance?",
         "How many units were consumed in February?", "What percentage is the co-payment?",
-        "How many days after the invoices arrive must they be paid?", "What does the term mean?", "How many seats does the car have?",
+        "How many days after the invoices arrive must they be paid?", "What are my total deductions?", "What does the term mean?", "How many seats does the car have?",
         "What is the total amount due on the credit card bill?",
         "How do I stop the screen from dimming?", "How much RAM does the laptop have?",
     ])
