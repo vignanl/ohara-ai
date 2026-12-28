@@ -4,7 +4,7 @@ import time
 from typing import Optional
 
 from ohara.codegen.extractor import extract_tables
-from ohara.codegen.generator import TableCodeGenerator
+from ohara.codegen.generator import CANNOT_ANSWER, TableCodeGenerator
 from ohara.codegen.sandbox import run_in_sandbox
 from ohara.llm.base import LLM
 from ohara.memory.base import ConversationMemory
@@ -28,6 +28,15 @@ STRATEGIES_SMALL2BIG: dict[QueryType, dict] = {
 }
 
 
+_NO_RESULT = {"", "nan", "none", "null", "[]", "{}", "series([], )"}
+
+
+def _is_answer(output: str) -> bool:
+    """False when the script ran but found nothing, so the text should be read instead."""
+    text = output.strip().lower()
+    return text not in _NO_RESULT and CANNOT_ANSWER.lower().rstrip(".") not in text
+
+
 def _table_answer(
     question: str,
     table_chunks: list[RankedChunk],
@@ -36,14 +45,14 @@ def _table_answer(
 ) -> str | None:
     """
     Run LLM-generated pandas code against table chunks.
-    Returns the answer on success, None on any failure (caller falls back to prose).
+    Returns the answer on success, None on any failure or empty result (caller falls back to prose).
     """
     tables = extract_tables(table_chunks)
     if not tables:
         return None
     code = code_gen.generate(question, tables)
     result = run_in_sandbox(code, tables, timeout=sandbox_timeout)
-    if result.success and result.output:
+    if result.success and _is_answer(result.output):
         sources = ", ".join(
             t.source_path.split("/")[-1] for t in tables if t.source_path
         )

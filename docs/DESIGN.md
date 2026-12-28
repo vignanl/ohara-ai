@@ -238,16 +238,19 @@ thresholds, which were set by reasoning, not tuned.
 
 | Type | Path | Example |
 |---|---|---|
-| aggregative | LLM writes pandas code over the table fences, run in a subprocess sandbox; falls back to prose on failure | "How much did I spend on electricity?" |
+| aggregative | LLM writes pandas code over the table fences, run in a subprocess sandbox; falls back to prose on failure or an empty result | "How much did I spend on electricity?" |
 | descriptive | structured summary prompt | "Explain the exclusions" |
 | extractive | exact-extraction prompt | "When does the warranty expire?" |
 
 The prompt asks the LLM to answer from the context, name the source document, and say
 "I could not find this in your documents" otherwise.
 
-**Known issue.** The aggregative rule is keyword-based ("how much", "total", "top"...),
-so plain lookups like "What is the total premium paid including GST?" can take the
-code-gen path and return a computed but wrong number. Seen in a smoke run on 2026-12-18.
+**When to compute.** Words like "total" or "how many" are not enough: "What is the total
+premium paid including GST?" is printed on the policy. They only lead to code-gen together
+with a sign of several rows (plural records such as "invoices", "did I spend", "last 6
+months"). Averages, rankings and comparisons always do. Before 2026-12-28 the words alone
+decided, which sent 19 of the 57 personal_in lookups to code-gen. The rule is still
+keyword-based, so unusual wording can be routed wrongly.
 
 ## 7. Storage
 
@@ -291,7 +294,7 @@ has two parts, and different levers close each:
 
 1. Search small, read whole (section 5). Built; personal_in first place 42 → 50 of 57.
 2. Hybrid search: BM25 next to vectors, for exact terms. Built; a small gain (below).
-3. Routing fixes: send only real aggregations to code-gen.
+3. Routing: send only real aggregations to code-gen. Built (section 6).
 4. Converter fixes: form-like spreadsheets currently become verbose JSON with empty cells.
 5. Query rewriting for follow-up questions.
 6. A larger reranker: better on the manuals, too slow for an 8 GB laptop (below).

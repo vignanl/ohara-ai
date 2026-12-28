@@ -39,6 +39,10 @@ _VALUE_NEEDLE = re.compile(r"(?:₹|Rs\.?|INR)?\s*[\d,]+(?:\.\d+)?\s*(?:units?|k
 _NEGATION = re.compile(r"\b(?:not|never|isn't|wasn't|cannot|incorrect|wrong)\b", re.I)
 
 
+# "tax_itr2_priya_2324.pdf" cited as a source is not a 2,324
+_FILE_NAME = re.compile(r"[^\s\[\](),`'\"]+\.(?:pdf|xlsx|docx|pptx|csv|txt|md)\b", re.I)
+
+
 def _rupees(text: str) -> str:
     return re.sub(r"(?:₹|\bRs\.?|\bINR)\s*(?=\d)", "₹", text, flags=re.I)
 
@@ -86,6 +90,7 @@ def _tokens(text: str) -> list[str]:
 
 def check_value(answer: str, needles: Iterable[str], question: str = "") -> str:
     needles = list(needles)
+    answer = _FILE_NAME.sub(" ", answer)
 
     # An amount or a count
     for n in needles:

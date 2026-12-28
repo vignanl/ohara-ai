@@ -85,12 +85,12 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 
 | Type | Path | Examples |
 |---|---|---|
-| `aggregative` | Table code-gen → pandas sandbox → answer | "Total salary last 6 months", "How many invoices over $500?" |
+| `aggregative` | Worked out over several rows: table code-gen → pandas sandbox → answer | "Total salary last 6 months", "How many invoices over $500?" |
 | `descriptive` | Multi-source synthesis prompt | "Summarize the contract terms", "List all transactions" |
 | `extractive` | Precise fact-extraction prompt | "What is the wifi password?", "When does the warranty expire?" |
 | `conversational` | Generic prompt | "Hello", "Thanks!" |
 
-The aggregative path generates pandas code via LLM, executes it in a subprocess sandbox, and returns the computed result. On failure it falls back to prose RAG.
+The aggregative path generates pandas code via LLM, executes it in a subprocess sandbox, and returns the computed result. On failure, or when the script finds nothing, it falls back to prose RAG.
 
 ---
 
@@ -316,7 +316,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (379 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (418 tests).
 
 ---
 
@@ -395,7 +395,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (379 tests, no external dependencies)
+├── tests/                # Unit tests (418 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py

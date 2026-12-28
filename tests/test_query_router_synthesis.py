@@ -173,3 +173,20 @@ class TestQueryPipelineSynthesisDispatch:
         pipeline.query("what is the total salary", "conv")
         # LLM is still called for prose fallback
         llm.generate.assert_called_once()
+
+
+@pytest.mark.parametrize("output,read_text_instead", [
+    ("Cannot answer from available data.", True), ("Cannot answer from available data", True),
+    ("nan", True), ("", True), ("None", True), ("Total: 71,000", False), ("0", False)])
+def test_empty_calculation_falls_back_to_reading(output, read_text_instead):
+    from ohara.codegen.generator import TableCodeGenerator
+    table = '```ohara-table\n{"headers": ["a"], "rows": [{"a": 1}], "schema": {}}\n```'
+    chunk = _make_chunk(table)
+    chunk.chunk.metadata["chunk_type"] = "table"
+    pipeline, llm, _ = _make_pipeline()
+    writer = MagicMock()
+    writer.generate.return_value = f"print({output!r})"
+    pipeline.code_gen = TableCodeGenerator(llm=writer)
+    answer = pipeline.generate_answer("sum of all payments", "lookup", [chunk])
+    assert (answer == "answer") is read_text_instead
+    assert llm.generate.called is read_text_instead

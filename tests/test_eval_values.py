@@ -80,3 +80,13 @@ def test_a_date_needs_day_and_month_to_be_partly_right():
 def test_numbers_of_ten_digits_are_ids():
     assert check_value("Consumer 4120093847, bill 1,190.65", ["4120093847"]) == "hit"
     assert check_value("4120093847 or 4120093848", ["4120093847"]) == "unclear"
+
+
+@pytest.mark.parametrize("source", ["tax_itr2_priya_2324.pdf", "[tax_itr2_priya_2324.pdf, bill_5000.xlsx]",
+                                    "/docs/2324/bill-5000.csv", "`report 5000.md`"])
+def test_cited_file_names_do_not_compete(source):
+    assert check_value(f"It is Rs. 33,571. Source: {source}", PREMIUM) == "hit"
+
+
+def test_a_value_only_in_a_file_name_is_not_an_answer():
+    assert check_value("See bill-33571.pdf", PREMIUM) == "miss"

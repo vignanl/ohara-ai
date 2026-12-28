@@ -7,7 +7,9 @@ from ohara.models import TableData
 
 _CODE_BLOCK_RE = re.compile(r"```(?:python)?\n(.*?)```", re.DOTALL)
 
-_SYSTEM_PROMPT = """\
+CANNOT_ANSWER = "Cannot answer from available data."
+
+_SYSTEM_PROMPT = f"""\
 You are a Python data analyst. You write short, correct pandas scripts to answer questions about tabular data.
 Rules:
 - Use only pandas (already imported as `pd`) and the Python standard library (`math`, `statistics`).
@@ -15,7 +17,7 @@ Rules:
 - All numeric columns have already been cast to their natural types where possible.
 - End the script with exactly one `print(...)` call that outputs the final answer as a plain human-readable string.
 - Do not add markdown, comments, or explanations — just the code.
-- If the question cannot be answered from the data, print: "Cannot answer from available data."
+- If the question cannot be answered from the data, print: "{CANNOT_ANSWER}"
 """
 
 

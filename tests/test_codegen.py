@@ -129,6 +129,33 @@ class TestNeedsComputation:
         assert needs_computation("top 5 expenses last month")
 
 
+    @pytest.mark.parametrize("q", [
+        "How many days of pre-hospitalisation expenses are covered?",
+        "What is the sum insured under my health plan?",
+        "What is the total premium paid including GST?",
+        "How much TDS was deducted by my employer?",
+        "What is the maximum loan amount?", "What is the minimum balance?",
+        "How many units were consumed in February?", "What percentage is the co-payment?",
+        "How many days after the invoices arrive must they be paid?", "What does the term mean?", "How many seats does the car have?",
+        "What is the total amount due on the credit card bill?",
+        "How do I stop the screen from dimming?", "How much RAM does the laptop have?",
+    ])
+    def test_a_number_printed_in_the_document_is_read(self, q):
+        assert not needs_computation(q)
+
+    @pytest.mark.parametrize("q", [
+        "How much did I spend on electricity?", "How much have we paid for insurance?",
+        "Total salary last 6 months", "What were my total withdrawals in March?",
+        "How many transactions were above 1000?", "What is the average bill?",
+        "Which year had the lowest tax?", "What is the total rent per year?",
+        "What is the difference between the two bills?", "Number of payments to the landlord",
+        "Largest total over the past three months", "expenses sorted by amount",
+        "How many units did we use in the last 6 months?",
+    ])
+    def test_a_number_worked_out_over_rows_is_computed(self, q):
+        assert needs_computation(q)
+
+
 # ---------------------------------------------------------------------------
 # extract_code (generator helper)
 # ---------------------------------------------------------------------------
