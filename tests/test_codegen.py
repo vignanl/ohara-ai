@@ -259,3 +259,62 @@ class TestRunInSandbox:
         result = run_in_sandbox(code, [table])
         assert result.success
         assert "300" in result.output
+
+
+# ---------------------------------------------------------------------------
+# What a generated script must not be able to do
+# ---------------------------------------------------------------------------
+
+_SECRET = "made-up-secret-value"
+
+
+@pytest.fixture
+def _secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", _SECRET)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"OPENROUTER_API_KEY={_SECRET}\n")
+    return env_file
+
+
+def _run_script(code):
+    return run_in_sandbox(code, [TableData(headers=["a"], rows=[{"a": "1"}, {"a": "2"}], sheet=None,
+                                           schema={}, source_path="", chunk_id="c")])
+
+
+def test_script_sees_no_api_keys_in_the_environment(_secrets):
+    result = _run_script("import os; print(sorted(os.environ))")
+    assert result.success and "PATH" in result.output
+    assert "KEY" not in result.output and "OHARA" not in result.output
+
+
+@pytest.mark.parametrize("code", [
+    "print(open(PATH).read())",
+    "import os; print(os.read(os.open(PATH, os.O_RDONLY), 999))",
+    "import pathlib; print(pathlib.Path(PATH).read_text())",
+    "import io; print(io.FileIO(PATH).read())",
+    "print(pd.read_csv(PATH, sep='|', header=None))",
+    "import os; print(os.listdir(os.path.dirname(PATH)))",
+    "import os, sys; print(open(os.path.join(sys.prefix, '..', 'README.md')).read())",
+    "open(PATH + '.new', 'w').write('x')",
+    "import subprocess; print(subprocess.run(['cat', PATH], capture_output=True))",
+    "import os; os.system('cat ' + PATH)",
+    "import socket; socket.create_connection(('127.0.0.1', 9), timeout=1)",
+    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9')",
+])
+def test_script_cannot_reach_files_programs_or_the_network(_secrets, code):
+    result = _run_script(f"PATH = {str(_secrets)!r}\n{code}")
+    assert not result.success
+    assert _SECRET not in (result.output or "")
+    assert "PermissionError" in result.error
+    assert not _secrets.with_name(".env.new").exists()
+
+
+def test_ordinary_pandas_still_works_in_the_sandbox():
+    result = _run_script(
+        "import datetime, re, collections, decimal\n"
+        "d = pd.to_datetime(pd.Series(['2024-01-05', '2024-02-07'])).dt.tz_localize('Asia/Kolkata')\n"
+        "g = df_0.assign(m=d.dt.strftime('%b')).groupby('m')['a'].sum()\n"
+        "print('₹', g.sum(), statistics.mean(df_0['a']), df_0.describe().shape, g.to_string())"
+    )
+    assert result.success, result.error
+    assert result.output.startswith("₹ 3 1.5")

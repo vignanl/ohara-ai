@@ -242,7 +242,7 @@ thresholds, which were set by reasoning, not tuned.
 
 | Type | Path | Example |
 |---|---|---|
-| aggregative | LLM writes pandas code over the table fences, run in a subprocess sandbox; falls back to prose on failure or an empty result | "How much did I spend on electricity?" |
+| aggregative | LLM writes pandas code over the table fences, run in a subprocess sandbox with no environment variables, files, network or programs; falls back to prose on failure or an empty result | "How much did I spend on electricity?" |
 | descriptive | structured summary prompt | "Explain the exclusions" |
 | extractive | exact-extraction prompt | "When does the warranty expire?" |
 

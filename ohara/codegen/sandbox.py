@@ -33,6 +33,41 @@ def _coerce(df):
 {df_assignments}
 """
 
+# Runs after the imports and before the LLM's code. Audit hooks cannot be removed once added.
+_GUARD = """
+def _install_guard():
+    import os, sys, sysconfig
+    fspath, realpath, sep = os.fspath, os.path.realpath, os.sep
+    fsdecode, writing = os.fsdecode, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+    roots = {sys.prefix, sys.base_prefix, sysconfig.get_path("stdlib"), "/usr/share/zoneinfo"}
+    roots = tuple(realpath(r) + sep for r in roots) + (realpath(__file__),)
+    blocked = ("socket.", "subprocess.", "os.system", "os.exec", "os.posix_spawn", "os.fork",
+               "os.spawn", "os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.link",
+               "os.symlink", "os.truncate", "os.chmod", "os.chown", "shutil.", "ctypes.",
+               "sqlite3.", "urllib.", "http.", "ftplib.", "smtplib.", "webbrowser.")
+
+    def guard(event, args):
+        if event.startswith(blocked):
+            raise PermissionError("not allowed in a table script: " + event)
+        if event in ("open", "os.listdir", "os.scandir"):
+            path = args[0]
+            if event == "open" and args[2] and args[2] & writing:
+                raise PermissionError("a table script may not write files")
+            if isinstance(path, int):
+                return
+            path = realpath(fsdecode(fspath(path if path is not None else ".")))
+            if not (path + sep).startswith(roots) and path not in roots:
+                raise PermissionError("a table script may not read files")
+
+    sys.addaudithook(guard)
+
+_install_guard()
+del _install_guard
+"""
+
+# Everything else in the environment, API keys above all, stays out of the script's reach.
+_ENV_KEPT = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP")
+
 
 def _build_script(code: str, tables: list[TableData]) -> str:
     tables_json = json.dumps(
@@ -44,7 +79,7 @@ def _build_script(code: str, tables: list[TableData]) -> str:
         f"df_{i} = _coerce(pd.DataFrame(_raw[{i}]['rows']))"
         for i in range(len(tables))
     )
-    return _PREAMBLE.format(tables_json=tables_json, df_assignments=df_assignments) + "\n" + code
+    return _PREAMBLE.format(tables_json=tables_json, df_assignments=df_assignments) + _GUARD + "\n" + code
 
 
 def run_in_sandbox(
@@ -58,6 +93,11 @@ def run_in_sandbox(
     The tables are serialised into the script as a JSON literal so no
     inter-process communication channel is needed. stdout is the answer;
     any non-zero exit or timeout is a failure.
+
+    The code is written by an LLM that has read the user's documents, so a document could try
+    to steer it. It therefore gets no environment variables (API keys) and may not read or
+    write files, open connections or start programs. This stops ordinary Python from doing
+    so; it is not a boundary against a determined exploit of the interpreter.
     """
     script = _build_script(code, tables)
 
@@ -67,9 +107,12 @@ def run_in_sandbox(
             f.write(script)
 
         proc = subprocess.run(
-            [sys.executable, tmp_path],
+            [sys.executable, "-I", "-B", "-X", "utf8", tmp_path],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            env={k: os.environ[k] for k in _ENV_KEPT if k in os.environ},
+            cwd=tempfile.gettempdir(),
             timeout=timeout,
         )
         if proc.returncode == 0:
