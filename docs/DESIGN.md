@@ -491,7 +491,35 @@ as "unclear", so the counts read by hand are given where they differ.
   Kavitha's premium), but on questions that do not say whose document is meant, the model
   then more often leaves the top-ranked document for another.
 - Labelling each page with its owner's name did not help on the tuning questions.
-- Not fixed: when a question fits several people, the model picks one without saying so.
+
+### Questions that fit several documents (2026-12-30, 8 GB M1, llama3.2:3b, answers read by hand)
+
+"What is the current meter reading?" fits both electricity bills, and the model used to pick
+one without saying so. The prompt now asks for each document's answer, by file name, when
+nothing in the question says which document is meant: every telling word in it is found in
+all the documents shown, or in none (`fits_several_documents` in `ohara/prompt/builder.py`).
+
+| | rule applies | then right for every document shown |
+|---|---|---|
+| personal_in, ambiguous (18) | 12 | 10 of 12 |
+| New vague questions (8) | 8 | 6 of 8 |
+| personal_in unambiguous and the 24 person questions, several documents shown (23) | 1 | |
+| New questions that name someone (6) | 0 | |
+
+- **The code decides, not the model.** With the instruction always on, the 3B model added
+  other people's figures to questions that named someone, and once credited one person's tax
+  deduction to another.
+- The rule was chosen after seeing the first and third rows; the new questions were written
+  afterwards.
+- The wrong answers: twice the same number of days for both policies, once an
+  unrelated sentence, and once "not specified" because the page with the value was not
+  among those retrieved.
+- Only documents in the prompt are covered. "What is the gross total income?" lists two of
+  the three tax returns, because all three together (about 4,245 tokens) exceed the
+  4,000-token budget.
+- An answer with several amounts is "unclear" to the value checker, so hit counts on the
+  ambiguous slice fall although the answers are better. Compare models on the unambiguous
+  slice.
 
 ## 10. Hardware tiers
 

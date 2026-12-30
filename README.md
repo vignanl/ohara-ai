@@ -90,6 +90,8 @@ Unchanged files are recognised by size and mtime, so they are not re-read. A con
 | `extractive` | Precise fact-extraction prompt | "What is the wifi password?", "When does the warranty expire?" |
 | `conversational` | Generic prompt | "Hello", "Thanks!" |
 
+When a question fits several documents ("What is the current meter reading?" with two people's bills), the prompt asks for the answer from each, by file name, instead of one picked silently.
+
 The aggregative path generates pandas code via LLM, executes it in a subprocess sandbox, and returns the computed result. The script gets no environment variables, so no API keys, and may not touch files, the network or other programs. On failure, or when the script finds nothing, it falls back to prose RAG.
 
 ---
@@ -316,7 +318,7 @@ pytest tests/ -v
 pytest evals/ -v -m integration
 ```
 
-The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (442 tests).
+The unit test suite covers converters, chunking, enrichment, retrieval routing, synthesis routing, table code-gen, sandbox execution, SQLite doc index, conversation memory, and query dispatch, folder sync and the eval metrics (455 tests).
 
 ---
 
@@ -395,7 +397,7 @@ ohara/
 │   ├── sources/          # DocumentSource (LocalFileSystemSource)
 │   ├── store/            # ChromaVectorStore + SQLiteDocIndex
 │   └── sync.py           # FolderSync: keeps OHARA_DOCS_DIRS indexed
-├── tests/                # Unit tests (442 tests, no external dependencies)
+├── tests/                # Unit tests (455 tests, no external dependencies)
 ├── evals/                # Retrieval benchmarks and end-to-end RAG tests
 │   ├── eval_retrieval.py
 │   ├── eval_khoj.py
